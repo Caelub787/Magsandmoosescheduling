@@ -1,4 +1,4 @@
-# Mags & Moose Scheduling
+# ReedScheduling
 
 A friendly scheduling app for small teams. Works on phones and computers, and can be installed like a regular app.
 
@@ -46,9 +46,9 @@ Brevo's free plan sends **300 emails a day** and you don't need to own a website
 4. It will ask for three values:
    * `DATABASE_URL`: the Neon connection string from Step 1
    * `BREVO_API_KEY`: the key from Step 2
-   * `EMAIL_FROM`: the sender from Step 2, written like `Mags & Moose <you@gmail.com>`
+   * `EMAIL_FROM`: the sender from Step 2, written like `ReedScheduling <you@gmail.com>`
 5. Click **Apply**. The first deploy takes a few minutes.
-6. Open the link Render gives you (something like `https://mags-and-moose.onrender.com`), sign up, and follow the setup screens.
+6. Open the link Render gives you (something like `https://reedscheduling.onrender.com`), sign up, and follow the setup screens.
 
 **Heads up about the free plan:** Render puts free apps to sleep after 15 minutes with no visitors. The next visit takes about 30 to 60 seconds to wake it up (the app shows a "Waking things up" screen). After that it's quick. A paid Render plan ($7/month) keeps it awake if that ever bugs you.
 
@@ -58,7 +58,7 @@ Add these in Render under your service's **Environment** tab:
 
 | Name | What it does |
 | --- | --- |
-| `APP_NAME` | Renames the app everywhere, including emails. Default is "Mags & Moose" |
+| `APP_NAME` | Renames the app everywhere, including emails. Default is "ReedScheduling" |
 | `RESEND_API_KEY` | Use Resend instead of Brevo (needs your own domain) |
 | `APP_URL` | Your own web address if you connect a custom domain |
 

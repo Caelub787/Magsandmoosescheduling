@@ -1,7 +1,7 @@
 # Render reads this file when you choose New > Blueprint.
 services:
   - type: web
-    name: mags-and-moose
+    name: reedscheduling
     runtime: node
     plan: free
     buildCommand: npm install
