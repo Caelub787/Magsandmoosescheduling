@@ -1,0 +1,174 @@
+import {
+  h, icon, api, store, isManager, roleById, memberById, avatar, roleTag, cvar, copyText, loadBusiness,
+  todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, relativeDay, greeting, DAY_SHORT,
+} from '../lib.js';
+import { shiftDetails, shiftEditor } from './schedule.js';
+import { inviteSheet } from './team.js';
+import { templateEditor } from './templates.js';
+
+const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+function startsIn(x) {
+  const today = todayKey();
+  if (x.day !== today) return relativeDay(x.day);
+  const [hh, mm] = x.start_time.split(':').map(Number);
+  const mins = hh * 60 + mm - (new Date().getHours() * 60 + new Date().getMinutes());
+  if (mins <= 0) return 'Happening now';
+  if (mins < 60) return `In ${mins} minutes`;
+  const hrs = Math.round(mins / 60);
+  return `In ${hrs} hour${hrs === 1 ? '' : 's'}`;
+}
+
+function shiftLine(x, { showPerson = false } = {}) {
+  const role = roleById(x.role_id);
+  const m = memberById(x.member_id);
+  const d = parseKey(x.day);
+  return h('div.shift-line', { class: x.day === todayKey() ? 'today' : x.day < todayKey() ? 'past' : '', style: { '--c': cvar(role?.color || m?.color) } },
+    showPerson ? avatar(m, 'sm') : h('div.date', h('div.d', DAY_SHORT[d.getDay()]), h('div.n', d.getDate())),
+    h('div.bar'),
+    h('div.grow',
+      h('div.bold', showPerson ? m?.name : fmtRange(x, false)),
+      h('div.small.muted', showPerson ? fmtRange(x) : [role?.name, fmtHours(shiftHours(x))].filter(Boolean).join(' · '))),
+    showPerson ? roleTag(role) : h('button.btn.icon.ghost.sm', { type: 'button', 'aria-label': 'Details', onclick: () => shiftDetails(x) }, icon('right')));
+}
+
+function nextShiftCard(mine) {
+  const now = nowHM();
+  const today = todayKey();
+  const next = mine.find((x) => x.day > today || (x.day === today && (x.end_time > now || x.end_time <= x.start_time)));
+  if (!next) {
+    return h('div.next-shift.off', h('div.ring'),
+      h('div.lbl.muted', 'Your next shift'),
+      h('div.when', 'Nothing scheduled'),
+      h('div.muted', 'Enjoy the free time! You’ll get an email when new shifts are posted.'));
+  }
+  const role = roleById(next.role_id);
+  return h('div.next-shift', h('div.ring'),
+    h('div.lbl', 'Your next shift'),
+    h('div.when', startsIn(next)),
+    h('div.time', `${fmtDate(next.day, 'long')} · ${fmtTime(next.start_time)} – ${fmtTime(next.end_time)}`),
+    h('div.meta',
+      h('span', fmtHours(shiftHours(next))),
+      role ? h('span', role.name) : null,
+      next.break_minutes ? h('span', `${next.break_minutes} min break`) : null),
+    next.notes ? h('p', { style: { marginTop: '12px', opacity: '.95' } }, next.notes) : null);
+}
+
+function calendarCard() {
+  const url = store.biz.me.calendar_url;
+  if (!url) return null;
+  const webcal = url.replace(/^https?:/, 'webcal:');
+  return h('div.card',
+    h('div.card-title', h('h3', icon('calendar'), 'Add to your calendar')),
+    h('p.small.muted', { style: { marginBottom: '14px' } }, 'See your shifts in Google Calendar, Apple Calendar or Outlook. They’ll update on their own.'),
+    h('div.row.wrap',
+      h('a.btn.soft.sm', { href: webcal }, 'Open in calendar app'),
+      h('button.btn.sm', { type: 'button', onclick: () => copyText(url, 'Calendar link copied. Paste it into “Add calendar from URL”.') }, icon('copy'), 'Copy link')));
+}
+
+export async function homeView() {
+  const biz = store.biz;
+  const manager = isManager();
+  const today = todayKey();
+  const ws = biz.business.week_start;
+  const week = weekStartOf(today, ws);
+  const data = await api(`/b/${biz.business.id}/shifts?from=${week}&to=${addDays(week, 34)}`);
+  const all = data.shifts;
+  const meId = biz.me.id;
+  const mine = all.filter((x) => x.member_id === meId);
+  const thisWeek = all.filter((x) => x.day < addDays(week, 7));
+  const todays = all.filter((x) => x.day === today).sort((a, b) => a.start_time.localeCompare(b.start_time));
+  const first = store.user.name.split(' ')[0];
+
+  const head = h('div.page-head',
+    h('div', h('div.kicker', fmtDate(today, 'long')), h('h1', `${greeting()}, ${first}`), h('p', biz.business.name)));
+
+  const todayCard = h('div.card',
+    h('div.card-title', h('h3', 'Working today'), h('a.small', { href: '/schedule' }, 'Full schedule')),
+    todays.length ? h('div', todays.map((x) => shiftLine(x, { showPerson: true })))
+      : h('p.muted', { style: { padding: '6px 0' } }, manager ? 'Nobody is on the schedule today.' : 'Nobody is on the posted schedule today.'));
+
+  if (!manager) {
+    const upcoming = mine.filter((x) => x.day >= today);
+    const thisWeekMine = mine.filter((x) => x.day < addDays(week, 7));
+    const later = upcoming.filter((x) => x.day >= addDays(week, 7));
+    const weekHours = mine.filter((x) => x.day < addDays(week, 7)).reduce((a, x) => a + shiftHours(x), 0);
+    return h('div',
+      head,
+      h('div.home-grid',
+        h('div.col.stagger',
+          nextShiftCard(upcoming),
+          h('div.card',
+            h('div.card-title', h('h3', 'This week'), h('span.pill.teal', fmtHours(weekHours))),
+            thisWeekMine.length ? h('div', thisWeekMine.map((x) => shiftLine(x)))
+              : h('p.muted', 'You’re not on the schedule this week.')),
+          later.length ? h('div.card', h('div.card-title', h('h3', 'Coming up')), h('div', later.map((x) => shiftLine(x)))) : null),
+        h('div.col.stagger', todayCard, calendarCard())));
+  }
+
+  /* ---------- manager ---------- */
+  const published = data.weeks.find((w) => w.week_start === week);
+  const nextWeek = addDays(week, 7);
+  const nextPublished = data.weeks.find((w) => w.week_start === nextWeek);
+  const nextWeekCount = all.filter((x) => x.day >= nextWeek && x.day < addDays(nextWeek, 7)).length;
+  const hours = thisWeek.reduce((a, x) => a + shiftHours(x), 0);
+  const scheduledPeople = new Set(thisWeek.map((x) => x.member_id)).size;
+  const pending = biz.members.filter((m) => !m.joined).length;
+
+  const steps = [
+    [biz.roles.length > 0, 'Add some roles', '/team'],
+    [biz.templates.length > 0, 'Make a shift template', '/templates'],
+    [biz.members.length > 1, 'Invite your team', '/team'],
+    [thisWeek.length > 0 || all.length > 0, 'Put some shifts on the schedule', '/schedule'],
+    [data.weeks.length > 0, 'Publish a week', '/schedule'],
+  ];
+  const done = steps.filter((x) => x[0]).length;
+  const checklist = done < steps.length ? h('div.card.checklist',
+    h('div.card-title', h('h3', 'Getting started'), h('span.small.muted.bold', `${done} of ${steps.length}`)),
+    h('div.progress', { style: { marginBottom: '8px' } }, h('div', { style: { width: '0%' }, ref: (el) => requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = `${(done / steps.length) * 100}%`; })) })),
+    steps.map(([ok, label, href]) => h('div.step', { class: ok ? 'done' : '' },
+      h('span.tick', icon('check')),
+      h('div.grow.txt', ok ? label : h('a', { href }, label))))) : null;
+
+  const stat = (v, k) => h('div.stat', h('div.v', v), h('div.k', k));
+
+  const weekCard = (start, info, count) => {
+    const label = start === week ? 'This week' : 'Next week';
+    let status;
+    if (!count && !info) status = h('span.pill', 'Empty');
+    else if (!info) status = h('span.pill.sun', h('span.dot'), 'Draft');
+    else if (Number(info.changes)) status = h('span.pill.coral', h('span.dot'), 'Changes not sent');
+    else status = h('span.pill.teal', h('span.dot'), 'Published');
+    return h('a.list-item.tap', { href: start === week ? '/schedule' : `/schedule?week=${start}`, style: { color: 'inherit', textDecoration: 'none' } },
+      h('div.grow', h('div.title', label), h('div.sub', `${fmtWeek(start)} · ${count} shift${count === 1 ? '' : 's'}`)),
+      status, h('span.muted', icon('right')));
+  };
+
+  const quick = h('div.card',
+    h('div.card-title', h('h3', 'Quick actions')),
+    h('div.stack.tight',
+      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => shiftEditor({ day: today, onSaved: () => window.dispatchEvent(new Event('app:route')) }) }, icon('plus'), 'Add a shift'),
+      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => inviteSheet(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:route')); }) }, icon('mail'), 'Invite someone'),
+      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => templateEditor({ onSaved: () => loadBusiness(biz.business.id) }) }, icon('layers'), 'New template')));
+
+  const myUpcoming = mine.filter((x) => x.day >= today);
+
+  return h('div',
+    head,
+    h('div.stack.loose',
+      checklist,
+      h('div.stats.stagger',
+        stat(thisWeek.length, 'Shifts this week'),
+        stat(Number(hours.toFixed(1)), 'Hours scheduled'),
+        stat(`${scheduledPeople}/${biz.members.length}`, 'People working'),
+        stat(pending, pending === 1 ? 'Invite pending' : 'Invites pending')),
+      h('div.home-grid',
+        h('div.col.stagger',
+          todayCard,
+          h('div.card.flush', h('div', { style: { padding: '18px 20px 6px' } }, h('h3', 'Your weeks')),
+            h('div.list', weekCard(week, published, thisWeek.length), weekCard(nextWeek, nextPublished, nextWeekCount)))),
+        h('div.col.stagger',
+          myUpcoming.length ? nextShiftCard(myUpcoming) : null,
+          quick,
+          calendarCard()))));
+}

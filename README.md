@@ -1,0 +1,105 @@
+# Mags & Moose Scheduling
+
+A friendly scheduling app for small teams. Works on phones and computers, and can be installed like a regular app.
+
+**What it does**
+
+* Owners set up their business, roles (Cashier, Cook, etc.) and shift templates (like "Opening 7am to 3pm")
+* Add a template to one or many people for any days and dates in a couple taps
+* Invite employees by email. They click the link, pick a password, and they're in
+* Build the week, then hit **Publish**. Everyone gets their own schedule by email
+* Change something after publishing? Hit **Send update** and only the people affected get an email
+* Employees see their next shift, their week, and who's working with them
+* Calendar sync so shifts show up in Google Calendar, Apple Calendar or Outlook
+* Works offline for viewing, and installs to the home screen (no app store)
+
+Everything below is free.
+
+---
+
+## Step 1: Database (Neon)
+
+1. Go to **neon.tech** and sign up (free).
+2. Create a project. Any name and region is fine (pick the region closest to you).
+3. On the project dashboard click **Connect**, and copy the connection string. It looks like
+   `postgresql://neondb_owner:abc123@ep-something.us-east-2.aws.neon.tech/neondb?sslmode=require`
+4. Save it somewhere for Step 3. The app creates all its tables on its own the first time it starts.
+
+## Step 2: Email (Brevo)
+
+Brevo's free plan sends **300 emails a day** and you don't need to own a website domain.
+
+1. Go to **brevo.com** and sign up (free).
+2. Add a sender: go to **Senders, Domains & Dedicated IPs** then **Senders**, add the email address you want emails to come from, and click the confirmation link they send you.
+3. Make an API key: go to **SMTP & API** then the **API Keys** tab, click **Generate a new API key**, and copy it (it starts with `xkeysib-`).
+4. Save the key and your sender email for Step 3.
+
+> Tip: emails from a Gmail or Yahoo address can land in spam at first. Ask your team to check spam and mark it "Not spam" once. If you own a domain, verifying it in Brevo helps a lot.
+
+> Why not regular Gmail SMTP? Render's free plan blocks the ports normal email uses, so the app sends through Brevo's web API instead, which isn't blocked.
+
+## Step 3: Put it online (Render)
+
+1. Push this code to your GitHub repo (already done if you're reading this on GitHub).
+2. Go to **render.com**, sign up with GitHub.
+3. Click **New** then **Blueprint**, and pick this repo. Render reads `render.yaml` and sets everything up.
+4. It will ask for three values:
+   * `DATABASE_URL`: the Neon connection string from Step 1
+   * `BREVO_API_KEY`: the key from Step 2
+   * `EMAIL_FROM`: the sender from Step 2, written like `Mags & Moose <you@gmail.com>`
+5. Click **Apply**. The first deploy takes a few minutes.
+6. Open the link Render gives you (something like `https://mags-and-moose.onrender.com`), sign up, and follow the setup screens.
+
+**Heads up about the free plan:** Render puts free apps to sleep after 15 minutes with no visitors. The next visit takes about 30 to 60 seconds to wake it up (the app shows a "Waking things up" screen). After that it's quick. A paid Render plan ($7/month) keeps it awake if that ever bugs you.
+
+### Optional settings
+
+Add these in Render under your service's **Environment** tab:
+
+| Name | What it does |
+| --- | --- |
+| `APP_NAME` | Renames the app everywhere, including emails. Default is "Mags & Moose" |
+| `RESEND_API_KEY` | Use Resend instead of Brevo (needs your own domain) |
+| `APP_URL` | Your own web address if you connect a custom domain |
+
+If no email key is set, the app still works. Invites show a link you can copy and text to people instead.
+
+## Installing the app on a phone or computer
+
+* **iPhone / iPad:** open the site in Safari, tap **Share**, then **Add to Home Screen**
+* **Android:** open in Chrome, tap the **Install** prompt (or menu, then **Install app**)
+* **Windows / Mac:** open in Chrome or Edge, click the install icon in the address bar, or use **Install the app** in the sidebar
+
+Updates install themselves. Whenever you deploy a change, the app picks it up the next time it's opened.
+
+## How the schedule works
+
+1. **Templates:** make your common shifts once (Templates page)
+2. **Fill the week:** tap a day to add a shift, use **Add to people** on a template to fill lots of days at once, or **Copy last week** from the ••• menu
+3. **Publish:** your team can't see a week until you publish it. Publishing emails everyone their shifts
+4. **Changes:** edits after publishing show up right away in the app, and a **Send update** button emails just the people whose shifts changed
+
+People who sign up on their own with the same email their manager invited get added to the team automatically.
+
+## Running it on your own computer (optional)
+
+You need Node.js 20 or newer.
+
+```bash
+npm install
+cp .env.example .env    # then fill in DATABASE_URL (and email settings if you want)
+npm run dev
+```
+
+Then open http://localhost:3000
+
+## What's inside
+
+* `server/` the backend (Node + Express + Postgres)
+  * `api.js` all the app's data routes
+  * `email.js` email sending and the email designs
+  * `schema.sql` the database tables
+* `public/` the app people see (plain JavaScript, no build step)
+  * `js/views/` one file per page
+  * `css/app.css` all the styling
+  * `sw.js` makes it installable and work offline

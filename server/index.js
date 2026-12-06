@@ -1,0 +1,104 @@
+import express from 'express';
+import compression from 'compression';
+import crypto from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { migrate, pool } from './db.js';
+import { api } from './api.js';
+import { calendarFeed } from './calendar.js';
+import { APP_NAME } from './config.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(here, '..', 'public');
+const PORT = process.env.PORT || 3000;
+
+const app = express();
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(compression());
+
+app.use((req, res, next) => {
+  res.set({
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'same-origin',
+    'x-frame-options': 'DENY',
+  });
+  next();
+});
+
+app.get('/healthz', async (req, res) => {
+  try { await pool.query('SELECT 1'); res.send('ok'); } catch { res.status(503).send('db down'); }
+});
+
+app.use('/api', api);
+app.get('/cal/:token', calendarFeed);
+
+/* Build the service worker with a version made from the app files, so every deploy updates installed apps. */
+async function listFiles(dir, base = '') {
+  const out = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const rel = path.posix.join(base, entry.name);
+    if (entry.isDirectory()) out.push(...(await listFiles(path.join(dir, entry.name), rel)));
+    else out.push(rel);
+  }
+  return out;
+}
+
+let swCache = null;
+async function buildServiceWorker() {
+  const files = (await listFiles(PUBLIC)).filter((f) => f !== 'sw.js' && !f.endsWith('.md'));
+  const hash = crypto.createHash('sha1');
+  for (const f of files.sort()) hash.update(f).update(await readFile(path.join(PUBLIC, f)));
+  const version = hash.digest('hex').slice(0, 10);
+  const assets = ['/', ...files.filter((f) => f !== 'index.html').map((f) => `/${f}`)];
+  const src = await readFile(path.join(PUBLIC, 'sw.js'), 'utf8');
+  return src.replace('__VERSION__', version).replace('"__ASSETS__"', JSON.stringify(assets));
+}
+
+app.get('/sw.js', async (req, res, next) => {
+  try {
+    if (!swCache || process.env.NODE_ENV !== 'production') swCache = await buildServiceWorker();
+    res.set({ 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-cache' });
+    res.send(swCache);
+  } catch (err) { next(err); }
+});
+
+let indexHtml = null;
+async function sendIndex(req, res) {
+  if (!indexHtml || process.env.NODE_ENV !== 'production') {
+    indexHtml = (await readFile(path.join(PUBLIC, 'index.html'), 'utf8')).replaceAll('__APP_NAME__', APP_NAME.replace(/</g, '&lt;'));
+  }
+  res.set({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+  res.send(indexHtml);
+}
+
+app.get('/manifest.webmanifest', async (req, res, next) => {
+  try {
+    const m = JSON.parse(await readFile(path.join(PUBLIC, 'manifest.webmanifest'), 'utf8'));
+    m.name = APP_NAME;
+    m.short_name = APP_NAME.length > 12 ? APP_NAME.split(/\s+/)[0] : APP_NAME;
+    res.set({ 'content-type': 'application/manifest+json', 'cache-control': 'no-cache' });
+    res.send(JSON.stringify(m));
+  } catch (err) { next(err); }
+});
+
+app.get(['/', '/index.html'], sendIndex);
+app.use(express.static(PUBLIC, { index: false, maxAge: '1h' }));
+
+// Every other page is handled by the app in the browser.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || path.extname(req.path)) return next();
+  sendIndex(req, res).catch(next);
+});
+
+app.use((req, res) => res.status(404).send('Not found'));
+
+migrate()
+  .then(() => {
+    app.listen(PORT, () => console.log(`${APP_NAME} is running on http://localhost:${PORT}`));
+  })
+  .catch((err) => {
+    console.error('Could not set up the database:', err.message);
+    process.exit(1);
+  });
