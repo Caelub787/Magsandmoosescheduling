@@ -8,7 +8,7 @@ A friendly scheduling app for small teams. Works on phones and computers, and ca
 * Add a template to one or many people for any days and dates in a couple taps
 * Invite employees by email. They click the link, pick a password, and they're in
 * Build the week, then hit **Publish**. Everyone gets their own schedule by email
-* Change something after publishing? Hit **Send update** and only the people affected get an email
+* Change something after publishing? Your team keeps seeing the old version until you hit **Publish** again, and you choose whether to email the people affected
 * Employees see their next shift, their week, and who's working with them
 * Calendar sync so shifts show up in Google Calendar, Apple Calendar or Outlook
 * Works offline for viewing, and installs to the home screen (no app store)
@@ -77,7 +77,7 @@ Updates install themselves. Whenever you deploy a change, the app picks it up th
 1. **Templates:** make your common shifts once (Templates page)
 2. **Fill the week:** tap a day to add a shift, use **Add to people** on a template to fill lots of days at once, or **Copy last week** from the ••• menu
 3. **Publish:** your team can't see a week until you publish it. Publishing emails everyone their shifts
-4. **Changes:** edits after publishing show up right away in the app, and a **Send update** button emails just the people whose shifts changed
+4. **Changes:** edits after publishing stay hidden until you publish again. Then pick **Publish and email** (only people whose shifts changed) or **Don’t send emails**. **Undo changes** puts the week back the way your team sees it
 
 People who sign up on their own with the same email their manager invited get added to the team automatically.
 
