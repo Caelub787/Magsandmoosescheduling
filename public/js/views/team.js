@@ -1,12 +1,13 @@
 import {
   h, icon, api, store, isManager, busy, errorBox, field, sheet, confirmDialog, toast, avatar, roleTag, roleById, cvar,
-  colorPicker, segmented, loadBusiness, copyText, empty, COLOR_NAMES,
+  colorPicker, segmented, loadBusiness, copyText, empty, AUTO_COLORS,
 } from '../lib.js';
 
 const accessLabel = (a) => (a === 'owner' ? 'Owner' : a === 'manager' ? 'Manager' : null);
 
-export async function teamView({ refresh }) {
+export async function teamView({ refresh, onLive }) {
   const biz = store.biz;
+  onLive((types) => { if (types.has('biz') || types.has('all') || types.has('me')) refresh(); });
   const manager = isManager();
   const meId = biz.me.id;
   const reload = async () => { await loadBusiness(biz.business.id); refresh(); };
@@ -59,7 +60,7 @@ export async function teamView({ refresh }) {
 export function inviteSheet(onDone) {
   const biz = store.biz;
   const err = errorBox();
-  const v = { access: 'employee', color: COLOR_NAMES[biz.members.length % COLOR_NAMES.length] };
+  const v = { access: 'employee', color: AUTO_COLORS[biz.members.length % AUTO_COLORS.length] };
   const name = h('input.input', { placeholder: 'Their name', autocomplete: 'off', maxlength: 80 });
   const email = h('input.input', { type: 'email', inputmode: 'email', placeholder: 'name@example.com', autocomplete: 'off' });
   const role = h('select.select', h('option', { value: '' }, 'No role'), biz.roles.map((r) => h('option', { value: r.id }, r.name)));
@@ -75,7 +76,7 @@ export function inviteSheet(onDone) {
       field('Email', email, 'We’ll send them a link to join.'),
       field('Role', role),
       h('div.field', h('div.label', 'What can they do?'), access,
-        h('div.hint', 'Managers can edit the schedule and the team. Team members can only see the schedule.')),
+        h('div.hint', 'Managers can make, change and publish the schedule, and manage the team, roles and templates. Team members can only see the schedule.')),
       h('div.field', h('div.label', 'Their color'), colorPicker(v.color, (c) => { v.color = c; })),
       !biz.emailReady ? h('p.form-note', 'Email isn’t set up on the server yet. You’ll get a link to send them yourself.') : null),
     foot: [cancel, send],
@@ -150,7 +151,8 @@ function memberEditor(m, onDone) {
       field('Name', name),
       field('Role', role),
       !isOwner && !isMe ? h('div.field', h('div.label', 'What can they do?'),
-        segmented([['employee', 'Team member'], ['manager', 'Manager']], v.access, (a) => { v.access = a; })) : null,
+        segmented([['employee', 'Team member'], ['manager', 'Manager']], v.access, (a) => { v.access = a; }),
+        h('div.hint', 'Managers can make, change and publish the schedule, and manage the team, roles and templates. Team members can only see the schedule.')) : null,
       h('div.field', h('div.label', 'Their color'), colorPicker(v.color, (c) => { v.color = c; }))),
     foot: [remove, cancel, save],
   });
@@ -187,7 +189,7 @@ export function roleEditor({ role, onSaved }) {
   const bizId = store.biz.business.id;
   const editing = Boolean(role);
   const err = errorBox();
-  const v = { color: role?.color || COLOR_NAMES[store.biz.roles.length % COLOR_NAMES.length] };
+  const v = { color: role?.color || AUTO_COLORS[store.biz.roles.length % AUTO_COLORS.length] };
   const name = h('input.input', { value: role?.name || '', placeholder: 'Like “Cashier” or “Cook”', maxlength: 40 });
   const save = h('button.btn.primary', { type: 'button' }, editing ? 'Save' : 'Add role');
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');

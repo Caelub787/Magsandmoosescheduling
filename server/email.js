@@ -6,8 +6,9 @@
 import { APP_NAME } from './config.js';
 
 const COLORS = {
-  teal: '#17a597', coral: '#ff7f61', sun: '#f5b52e', lavender: '#9b87f5',
-  sky: '#4aa8e8', leaf: '#4fae62', rose: '#ec6f9d', slate: '#6b7f8e',
+  red: '#e5484d', coral: '#ff7f61', orange: '#f2801c', sun: '#f0a92a', lemon: '#cfae0b', lime: '#84b82b',
+  leaf: '#4fae62', mint: '#2fbf8f', teal: '#17a597', cyan: '#18aec4', sky: '#4aa8e8', blue: '#3a6fe0',
+  indigo: '#5b5bd6', lavender: '#9b87f5', purple: '#a24fc9', rose: '#ec6f9d', brown: '#a0704b', slate: '#6b7f8e',
 };
 
 function parseFrom() {
@@ -113,7 +114,7 @@ function shiftTable(shifts, roles) {
   }
   const rows = shifts.map((s) => {
     const role = roles.get(s.role_id);
-    const color = COLORS[role?.color] || COLORS.teal;
+    const color = COLORS[s.template_color] || COLORS[role?.color] || COLORS.teal;
     return `<tr>
       <td style="padding:12px 0;border-bottom:1px solid #eee8de;vertical-align:top;width:6px;"><span style="display:block;width:5px;height:38px;border-radius:4px;background:${color};"></span></td>
       <td style="padding:12px 12px;border-bottom:1px solid #eee8de;vertical-align:top;">

@@ -24,13 +24,23 @@
   --sun-50: #fff7e3;
   --danger: #e0533d;
 
-  --c-teal: #17a597;
+  --c-red: #e5484d;
   --c-coral: #ff7f61;
+  --c-orange: #f2801c;
   --c-sun: #f0a92a;
-  --c-lavender: #9b87f5;
-  --c-sky: #4aa8e8;
+  --c-lemon: #cfae0b;
+  --c-lime: #84b82b;
   --c-leaf: #4fae62;
+  --c-mint: #2fbf8f;
+  --c-teal: #17a597;
+  --c-cyan: #18aec4;
+  --c-sky: #4aa8e8;
+  --c-blue: #3a6fe0;
+  --c-indigo: #5b5bd6;
+  --c-lavender: #9b87f5;
+  --c-purple: #a24fc9;
   --c-rose: #ec6f9d;
+  --c-brown: #a0704b;
   --c-slate: #6b7f8e;
 
   --r-sm: 10px;
@@ -73,6 +83,17 @@ button { cursor: pointer; }
 img, svg { display: block; }
 ::selection { background: var(--teal-200); }
 :focus-visible { outline: 3px solid var(--teal-300); outline-offset: 2px; border-radius: 6px; }
+
+/* Clicking around should never highlight text or bring up the phone's copy menu. */
+button, a, label, select, .btn, .nav, .tabbar, .sidebar, .topbar, .seg, .week-grid, .day-strip, .day-list,
+.shift-chip, .tpl-pick, .tpl-card, .chip-choice, .role-btn, .list-item, .card-title, .colors, .day-toggles,
+.page-head, .sched-bar, .status-banner, .stat, .shift-line, .wizard-top, .dots, .menu, .toast {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+input, textarea, .selectable { -webkit-user-select: text; user-select: text; }
+
+/* Updates that come in while you're looking at a page swap in place, with no entrance animation. */
+.quiet, .quiet * { animation: none !important; }
 
 .muted { color: var(--muted); }
 .small { font-size: 14px; }
@@ -229,9 +250,10 @@ input[type='date']::-webkit-calendar-picker-indicator { opacity: .5; cursor: poi
 .day-toggles button.on { background: var(--teal-500); border-color: var(--teal-500); color: #fff; transform: scale(1.04); }
 
 /* Color picker */
-.colors { display: flex; gap: 10px; flex-wrap: wrap; }
+.colors { display: grid; grid-template-columns: repeat(9, 32px); gap: 10px; }
+@media (max-width: 420px) { .colors { grid-template-columns: repeat(6, 34px); justify-content: space-between; } }
 .colors button {
-  width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--c);
+  width: 32px; height: 32px; padding: 0; border-radius: 50%; border: 0; background: var(--c);
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .5); transition: transform .2s var(--spring), box-shadow .2s;
 }
 .colors button.on { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--c); transform: scale(1.06); }
@@ -589,6 +611,9 @@ button.shift-chip:active { transform: scale(.97); }
 .status-banner.live { background: var(--teal-50); color: var(--teal-700); }
 .status-banner.changes { background: var(--coral-50); color: #b5432a; }
 .status-banner .grow { line-height: 1.35; }
+.status-banner.changes .btn.ghost { color: #b5432a; }
+.status-banner.changes .btn.ghost:hover { background: rgba(229, 72, 77, .08); }
+.chg { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c-coral); margin-left: 7px; vertical-align: middle; box-shadow: 0 0 0 3px rgba(255, 127, 97, .18); }
 
 /* Template chips in the shift sheet */
 .tpl-pick { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
@@ -722,4 +747,43 @@ button.shift-chip:active { transform: scale(.97); }
 @media (max-width: 560px) {
   .status-banner { flex-wrap: wrap; }
   .status-banner .btn { width: 100%; }
+  .status-banner > .row { width: 100%; }
+  .status-banner > .row .btn { flex: 1; }
 }
+
+/* ============ Landing (plain) ============ */
+.landing2 { min-height: 100vh; display: flex; flex-direction: column; max-width: 1100px; margin: 0 auto; padding: 0 clamp(18px, 4vw, 40px); }
+.landing2-top { display: flex; align-items: center; justify-content: space-between; padding: calc(20px + var(--safe-t)) 0 20px; }
+.landing2-top .brand { padding: 0; }
+.landing2-main { flex: 1; display: grid; grid-template-columns: 1fr 1.1fr; gap: clamp(28px, 5vw, 64px); align-items: center; padding: 40px 0 60px; }
+.landing2-copy h1 { font-size: clamp(30px, 4vw, 42px); font-weight: 800; letter-spacing: -.015em; max-width: 460px; }
+.landing2-copy > p:first-of-type { font-size: 18px; color: var(--ink-2); margin-top: 16px; max-width: 470px; line-height: 1.6; }
+.landing2-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px 0 calc(24px + var(--safe-b)); border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; font-weight: 700; }
+
+.demo { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+.demo-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 14px; }
+.demo-grid { display: grid; grid-template-columns: 96px repeat(5, 1fr); gap: 6px; align-items: center; }
+.demo-day { text-align: center; font-size: 12px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.demo-name { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; min-width: 0; }
+.demo-name .avatar { width: 26px; height: 26px; font-size: 11px; }
+.demo-cell { height: 40px; border-radius: 10px; background: var(--bg); display: grid; }
+.demo-chip {
+  border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 12.5px; white-space: nowrap;
+  background: color-mix(in srgb, var(--c) 14%, white); color: color-mix(in srgb, var(--c) 55%, black);
+  box-shadow: inset 3px 0 0 var(--c);
+}
+@media (max-width: 860px) {
+  .landing2-main { grid-template-columns: 1fr; padding-top: 16px; }
+  .demo-grid { grid-template-columns: 64px repeat(5, 1fr); gap: 4px; }
+  .demo-name { font-size: 12.5px; }
+  .demo-name .avatar { display: none; }
+  .demo-chip { font-size: 11px; }
+}
+
+/* ============ Sign in pages (plain) ============ */
+.auth-plain { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 0 20px 40px; }
+.auth-top { width: 100%; max-width: 420px; padding: calc(24px + var(--safe-t)) 0 8px; }
+.auth-top .brand { padding: 0; }
+.auth-box { width: 100%; max-width: 420px; margin-top: clamp(16px, 6vh, 56px); }
+.auth-box h1 { font-size: 28px; margin-bottom: 6px; }
+.auth-box .sub { color: var(--muted); margin-bottom: 24px; }

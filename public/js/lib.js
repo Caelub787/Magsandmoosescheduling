@@ -49,6 +49,7 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
   send: '<path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5L21 3z"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M9 7V4h6v3"/>',
@@ -82,7 +83,9 @@ export function icon(name, cls = '') {
 
 /* ---------- Colors ---------- */
 
-export const COLOR_NAMES = ['teal', 'coral', 'sun', 'lavender', 'sky', 'leaf', 'rose', 'slate'];
+export const COLOR_NAMES = ['red', 'coral', 'orange', 'sun', 'lemon', 'lime', 'leaf', 'mint', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'lavender', 'purple', 'rose', 'brown', 'slate'];
+// Order used when the app picks a color for you, so neighbors look different.
+export const AUTO_COLORS = ['teal', 'coral', 'blue', 'sun', 'lavender', 'leaf', 'rose', 'orange', 'cyan', 'purple', 'lime', 'red', 'indigo', 'mint', 'brown', 'sky', 'lemon', 'slate'];
 export const cvar = (c) => `var(--c-${COLOR_NAMES.includes(c) ? c : 'teal'})`;
 
 export function colorPicker(value, onChange) {
@@ -99,13 +102,16 @@ export function colorPicker(value, onChange) {
 
 /* ---------- API ---------- */
 
+// Identifies this open copy of the app, so it can skip live updates about its own changes.
+export const CLIENT_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
 export async function api(path, { method = 'GET', body } = {}) {
   let res;
   try {
     res = await fetch(`/api${path}`, {
       method,
       credentials: 'same-origin',
-      headers: { 'x-app': '1', ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { 'x-app': '1', 'x-client': CLIENT_ID, ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -134,6 +140,11 @@ export const isManager = () => ['owner', 'manager'].includes(store.biz?.me?.acce
 export const roleById = (id) => store.biz?.roles.find((r) => r.id === id) || null;
 export const memberById = (id) => store.biz?.members.find((m) => m.id === id) || null;
 export const templateById = (id) => store.biz?.templates.find((t) => t.id === id) || null;
+
+// A shift takes its template's color first, then its role's, then the person's.
+export function shiftColor(x) {
+  return templateById(x.template_id)?.color || roleById(x.role_id)?.color || memberById(x.member_id)?.color || 'teal';
+}
 
 export async function loadBusiness(id) {
   store.biz = await api(`/b/${id}`);
@@ -340,7 +351,10 @@ export function sheet({ title, body, foot, onClose }) {
     panel.style.removeProperty('--drag');
     document.removeEventListener('keydown', onKey);
     openSheets--;
-    if (!openSheets) document.body.style.overflow = '';
+    if (!openSheets) {
+      document.body.style.overflow = '';
+      setTimeout(() => window.dispatchEvent(new Event('app:sheetclosed')), 430);
+    }
     setTimeout(() => back.remove(), 420);
     lastFocus?.focus?.({ preventScroll: true });
     onClose?.(result);
@@ -350,7 +364,11 @@ export function sheet({ title, body, foot, onClose }) {
   }
 
   closeBtn.onclick = () => close();
-  back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
+  // Only close when the press AND release both happen on the dark area, so dragging or
+  // picking from a dropdown never closes the form by accident.
+  let downOnBack = false;
+  back.addEventListener('pointerdown', (e) => { downOnBack = e.target === back; });
+  back.addEventListener('click', (e) => { if (downOnBack && e.target === back) close(); downOnBack = false; });
   document.addEventListener('keydown', onKey);
 
   // Swipe the sheet down to close it on phones.
@@ -379,11 +397,17 @@ export function sheet({ title, body, foot, onClose }) {
   openSheets++;
   document.body.style.overflow = 'hidden';
   requestAnimationFrame(() => requestAnimationFrame(() => back.classList.add('open')));
-  if (matchMedia('(min-width: 641px)').matches) {
-    setTimeout(() => panel.querySelector('input:not([type=checkbox]):not([type=date]):not([type=time]), select, textarea')?.focus(), 80);
+  // On computers, put the cursor in the first empty text box (never in a dropdown).
+  if (matchMedia('(min-width: 641px) and (hover: hover)').matches) {
+    setTimeout(() => {
+      const first = panel.querySelector('input[type=text], input:not([type]), input[type=email]');
+      if (first && !first.value && !first.readOnly) first.focus();
+    }, 80);
   }
   return { close, panel, body: bodyEl };
 }
+
+export const sheetOpen = () => openSheets > 0;
 
 export function confirmDialog({ title, text, ok = 'Yes', cancel = 'Cancel', danger = false }) {
   return new Promise((resolve) => {
@@ -425,7 +449,6 @@ export function popMenu(anchor, items) {
     window.addEventListener('scroll', closeIt, true);
     window.addEventListener('resize', closeIt);
   });
-  menu.querySelector('button')?.focus({ preventScroll: true });
 }
 
 /* ---------- Little illustrations for empty states ---------- */
@@ -515,5 +538,6 @@ export async function signOut() {
   store.biz = null;
   localStorage.removeItem('bizId');
   navigator.serviceWorker?.controller?.postMessage('clear-data');
+  window.dispatchEvent(new Event('app:signedout'));
   go('/', { replace: true });
 }

@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, loadBusiness, isManager, install, runInstall, popMenu, avatar, go, toast,
+  h, icon, api, store, loadBusiness, isManager, install, runInstall, popMenu, avatar, go, toast, sheetOpen, CLIENT_ID,
 } from './lib.js';
 import * as auth from './views/auth.js';
 import { setupView } from './views/setup.js';
@@ -136,12 +136,14 @@ async function ensureBusiness() {
   }
 }
 
-window.addEventListener('app:biz', () => { shell = null; render(); });
+window.addEventListener('app:biz', () => { shell = null; render({ quiet: true }); });
+window.addEventListener('app:refresh', () => render({ quiet: true }));
 
 /* ---------- Rendering ---------- */
 
 let renderId = 0;
 let cleanup = null;
+let liveHandler = null; // set by the current page if it wants live updates its own way
 
 function errorView(err, retry) {
   return h('div.page', { style: { maxWidth: '460px', margin: '12vh auto', padding: '0 20px' } },
@@ -160,8 +162,8 @@ function skeleton() {
     h('div.skeleton', { style: { height: '120px' } }));
 }
 
-async function render() {
-  if (updateReady && !document.querySelector('.backdrop')) { location.reload(); return; }
+async function render({ quiet = false } = {}) {
+  if (!quiet && updateReady && !document.querySelector('.backdrop')) { location.reload(); return; }
   const id = ++renderId;
   const path = location.pathname.replace(/\/+$/, '') || '/';
   const found = match(path);
@@ -190,6 +192,7 @@ async function render() {
     }
     if (id !== renderId) return;
     if (opts.manager && !isManager()) return go('/home', { replace: true });
+    connectLive();
     if (!shell || shell.bizId !== store.biz.business.id || shell.access !== store.biz.me.access || !root.contains(shell.el)) {
       shell = buildShell();
       root.replaceChildren(shell.el);
@@ -201,15 +204,18 @@ async function render() {
 
   cleanup?.();
   cleanup = null;
+  liveHandler = opts.shell ? null : () => {};
   const ctx = {
     params,
     query: new URLSearchParams(location.search),
     onCleanup: (fn) => { cleanup = fn; },
-    refresh: render,
+    onLive: (fn) => { liveHandler = fn; },
+    refresh: () => render({ quiet: true }),
   };
 
   const slot = opts.shell ? shell.main : root;
-  const slow = setTimeout(() => { if (id === renderId && opts.shell) slot.replaceChildren(skeleton()); }, 160);
+  const scrollY = window.scrollY;
+  const slow = quiet ? null : setTimeout(() => { if (id === renderId && opts.shell) slot.replaceChildren(skeleton()); }, 160);
   let el;
   try {
     el = await view(ctx);
@@ -219,12 +225,101 @@ async function render() {
   }
   clearTimeout(slow);
   if (id !== renderId) return;
-  el.classList.add('page');
+  el.classList.add(quiet ? 'quiet' : 'page');
   slot.replaceChildren(el);
-  window.scrollTo({ top: 0 });
+  window.scrollTo({ top: quiet ? scrollY : 0 });
   const title = document.querySelector('.page h1')?.textContent;
   document.title = title && opts.shell ? `${title} · ${store.config.appName}` : store.config.appName;
 }
+
+/* ---------- Live updates ---------- */
+
+let source = null;
+let sourceBiz = null;
+let pending = new Set();
+let liveTimer = null;
+let deferred = false;
+
+function connectLive() {
+  const bid = store.biz?.business.id || 0;
+  if (!store.user) { source?.close(); source = null; sourceBiz = null; return; }
+  if (source && sourceBiz === bid && source.readyState !== 2) return;
+  source?.close();
+  sourceBiz = bid;
+  source = new EventSource(`/api/live?b=${bid}`);
+  let opened = false;
+  source.onopen = () => {
+    // After a dropped connection, catch up on anything we missed.
+    if (opened) onLive({ type: 'all' });
+    opened = true;
+  };
+  source.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.origin && msg.origin === CLIENT_ID) return; // our own change, already on screen
+    onLive(msg);
+  };
+}
+
+function onLive(msg) {
+  pending.add(msg.type);
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(applyLive, 150);
+}
+
+async function applyLive() {
+  const types = pending;
+  pending = new Set();
+  if (!store.user) return;
+  const accessBefore = store.biz?.me.access;
+  try {
+    if (types.has('me') || types.has('all')) {
+      const me = await api('/me');
+      store.businesses = me.businesses;
+    }
+    if (store.biz && (types.has('biz') || types.has('all') || types.has('me'))) {
+      const id = store.biz.business.id;
+      if (!store.businesses.some((b) => b.id === id)) throw Object.assign(new Error('gone'), { status: 404 });
+      await loadBusiness(id);
+    }
+  } catch (err) {
+    if (err.status === 404) {
+      // We were removed from this business or it was deleted.
+      store.biz = null;
+      shell = null;
+      localStorage.removeItem('bizId');
+      const me = await api('/me').catch(() => null);
+      if (me) store.businesses = me.businesses;
+      toast('You no longer have access to that business.', { error: true });
+      go(store.businesses.length ? '/home' : '/setup', { replace: true });
+      return;
+    }
+    return;
+  }
+  // Someone made us a manager (or took it away): rebuild the menus and page for the new access.
+  if (store.biz && accessBefore && store.biz.me.access !== accessBefore) {
+    toast(isManager() ? 'You’re now a manager. You can edit the schedule.' : 'You’re no longer a manager.');
+    shell = null;
+    if (!isManager() && location.pathname.startsWith('/templates')) { go('/home', { replace: true }); return; }
+    render({ quiet: true });
+    return;
+  }
+  if (liveHandler) { liveHandler(types); return; }
+  // Don't swap the page under an open form. Do it as soon as the form closes.
+  if (sheetOpen()) { deferred = true; return; }
+  render({ quiet: true });
+}
+
+window.addEventListener('app:sheetclosed', () => {
+  if (deferred && !sheetOpen()) { deferred = false; if (!liveHandler) render({ quiet: true }); }
+});
+
+// Phones pause connections in the background. Catch up when the app comes back.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (store.user && hiddenAt && Date.now() - hiddenAt > 5000) { connectLive(); onLive({ type: 'all' }); }
+});
 
 /* ---------- Global listeners ---------- */
 
@@ -273,6 +368,7 @@ async function boot() {
     store.user = me.user;
     store.businesses = me.businesses;
     store.config = config;
+    connectLive();
   } catch (err) {
     root.replaceChildren(errorView(err, () => { root.replaceChildren(); boot(); }));
     return;
@@ -282,3 +378,5 @@ async function boot() {
 }
 
 boot();
+
+window.addEventListener('app:signedout', () => connectLive());

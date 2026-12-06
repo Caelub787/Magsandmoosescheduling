@@ -21,52 +21,49 @@ function passwordInput(attrs = {}) {
   return wrap;
 }
 
-function authLayout(children, { headline, sub }) {
-  return h('div.auth-wrap',
-    h('div.auth-art',
-      h('div.blob', { style: { width: '420px', height: '420px', right: '-140px', bottom: '-160px' } }),
-      h('div.blob', { style: { width: '180px', height: '180px', left: '-60px', top: '30%' } }),
-      h('a.brand', { href: '/' }, h('img', { src: '/icons/icon-white.svg', alt: '' }), store.config.appName),
-      h('div', { style: { position: 'relative' } }, h('h2', headline), h('p', sub)),
-      h('div.small', { style: { opacity: '.8', position: 'relative' } }, 'Made for small teams who just want the schedule to make sense.')),
-    h('div.auth-form', h('div.inner.stagger', brand('.auth-mobile-brand'), ...children)));
+function authLayout(children) {
+  return h('div.auth-plain',
+    h('header.auth-top', brand()),
+    h('main.auth-box', ...children));
 }
 
 /* ---------- Landing ---------- */
 
 export function landing() {
-  const installBtn = h('button.btn.ghost', { type: 'button', onclick: runInstall }, icon('download'), 'Install app');
-  const sync = () => installBtn.classList.toggle('hide', !install.available);
+  const installLink = h('button.link-btn', { type: 'button', onclick: runInstall }, 'Install the app');
+  const sync = () => installLink.classList.toggle('hide', !install.available);
   install.listeners.add(sync);
   sync();
 
-  const row = (c, day, time, role) => h('div.pp-row', h('div.bar', { style: { '--c': `var(--c-${c})` } }),
-    h('div.grow', h('div.bold', day), h('div.small.muted', time)), h('span.role-tag', { style: { '--c': `var(--c-${c})` } }, role));
+  // A small, honest picture of the real schedule screen.
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const people = [
+    ['Mia', 'blue', ['9 – 5', '9 – 5', null, '9 – 5', '12 – 8']],
+    ['Jordan', 'coral', [null, '7 – 3', '7 – 3', '7 – 3', null]],
+    ['Sam', 'leaf', ['3 – 11', null, '3 – 11', null, '3 – 11']],
+  ];
+  const demo = h('div.demo', { 'aria-hidden': 'true' },
+    h('div.demo-head', h('span.bold', 'Week of Dec 7'), h('span.pill.teal', h('span.dot'), 'Published')),
+    h('div.demo-grid',
+      h('div'), days.map((d) => h('div.demo-day', d)),
+      people.map(([name, c, shifts]) => [
+        h('div.demo-name', h('span.avatar.sm', { style: { '--c': `var(--c-${c})` } }, name[0]), name),
+        shifts.map((t) => h('div.demo-cell', t ? h('span.demo-chip', { style: { '--c': `var(--c-${c})` } }, t) : null)),
+      ])));
 
-  const phone = h('div.preview-phone', { 'aria-hidden': 'true' },
-    h('div.pp-head', h('div', h('div.tiny.muted.bold', 'THIS WEEK'), h('div.bold', 'Hi Sam!')), h('div.avatar.sm', { style: { '--c': 'var(--c-coral)' } }, 'S')),
-    h('div.pp-next', h('div.small.bold', { style: { opacity: '.85' } }, 'Your next shift'), h('div.t', 'Tomorrow'), h('div.bold', '9am – 5pm · Front desk')),
-    row('teal', 'Wednesday', '9am – 5pm', 'Front desk'),
-    row('coral', 'Friday', '2pm – 10pm', 'Closing'),
-    row('sun', 'Saturday', '10am – 4pm', 'Barista'));
-
-  const feature = (ic, bg, fg, title, text) => h('div.feature',
-    h('div.ico', { style: { background: bg, color: fg } }, icon(ic)), h('h3', title), h('p', text));
-
-  return h('div.landing',
-    h('div.landing-top', brand(), h('div.row', installBtn, h('a.btn.sm', { href: '/login' }, 'Sign in'))),
-    h('section.landing-hero',
-      h('div.stagger',
-        h('h1', 'Schedules your team will ', h('em', 'actually', h('span', { html: '<svg viewBox="0 0 200 14" preserveAspectRatio="none"><path d="M3 10c40-6 120-9 194-4" fill="none" stroke="#ffc74a" stroke-width="5" stroke-linecap="round"/></svg>' })), ' check.'),
-        h('p.lead', 'Set up your business, build shifts from simple templates, and send everyone their week by email. Works great on phones and computers.'),
-        h('div.row.wrap', { style: { gap: '12px' } },
-          h('a.btn.primary.lg', { href: '/signup' }, 'Get started free', icon('right')),
-          h('a.btn.lg', { href: '/login' }, 'I have an account'))),
-      phone),
-    h('section.landing-features.stagger',
-      feature('layers', 'var(--teal-50)', 'var(--teal-700)', 'Templates save time', 'Make an "Opening" or "Closing" shift once, then drop it on anyone, any day.'),
-      feature('mail', 'var(--coral-50)', '#c4513a', 'Everyone gets the memo', 'Publish the week and each person gets their own schedule by email.'),
-      feature('phone', 'var(--sun-50)', '#a06c00', 'On every device', 'Install it on a phone or computer like a regular app. No app store needed.')));
+  return h('div.landing2',
+    h('header.landing2-top', brand(), h('a', { href: '/login' }, 'Sign in')),
+    h('main.landing2-main',
+      h('div.landing2-copy',
+        h('h1', 'Work schedules for small teams'),
+        h('p', 'Build the week from the shifts you use all the time, post it, and everyone gets their hours by email. They can check it on their phone whenever they need to.'),
+        h('div.row.wrap', { style: { gap: '16px', marginTop: '26px' } },
+          h('a.btn.primary', { href: '/signup' }, 'Create an account'),
+          h('a', { href: '/login' }, 'Sign in')),
+        h('p.small.muted', { style: { marginTop: '26px' } },
+          'Got an invite from your manager? Use the link in that email, or create an account with the same email address.')),
+      demo),
+    h('footer.landing2-foot', h('span', store.config.appName), installLink));
 }
 
 /* ---------- Sign in ---------- */
@@ -99,7 +96,7 @@ export function login({ query }) {
     h('p.sub', 'Sign in to see your schedule.'),
     form,
     h('p.center.muted', { style: { marginTop: '22px' } }, 'New here? ', h('a', { href: `/signup${location.search}` }, 'Create an account')),
-  ], { headline: 'Good to see you again.', sub: 'Your shifts are right where you left them.' });
+  ]);
 }
 
 /* ---------- Sign up ---------- */
@@ -129,13 +126,13 @@ export function signup({ query }) {
   submit);
 
   return authLayout([
-    h('h1', 'Let’s get you set up'),
-    h('p.sub', 'It’s free and takes about a minute.'),
+    h('h1', 'Create your account'),
+    h('p.sub', 'Next you’ll set up your business. If you were invited to a team, you’ll go straight to it.'),
     form,
     h('p.form-note', { style: { marginTop: '18px' } },
       h('b', 'Joining a team? '), 'Sign up with the same email your manager used and you’ll be added automatically.'),
     h('p.center.muted', { style: { marginTop: '18px' } }, 'Already have an account? ', h('a', { href: `/login${location.search}` }, 'Sign in')),
-  ], { headline: 'Scheduling that feels easy.', sub: 'Set up your business, add your team, and get everyone on the same page.' });
+  ]);
 }
 
 /* ---------- Forgot / reset password ---------- */
@@ -164,10 +161,10 @@ export function forgot() {
 
   return authLayout([
     h('h1', 'Forgot your password?'),
-    h('p.sub', 'No worries. We’ll email you a link to make a new one.'),
+    h('p.sub', 'Enter your email and we’ll send you a link to make a new one.'),
     box,
     h('p.center.muted', { style: { marginTop: '22px' } }, h('a', { href: '/login' }, 'Back to sign in')),
-  ], { headline: 'It happens to everyone.', sub: 'We’ll get you back in quickly.' });
+  ]);
 }
 
 export function reset({ params }) {
@@ -188,8 +185,7 @@ export function reset({ params }) {
     },
   }, err, field('New password', pw), submit);
 
-  return authLayout([h('h1', 'Choose a new password'), h('p.sub', 'Make it something you’ll remember.'), form],
-    { headline: 'Almost there.', sub: 'Pick a new password and you’re back in.' });
+  return authLayout([h('h1', 'Choose a new password'), h('p.sub', 'At least 8 characters.'), form]);
 }
 
 /* ---------- Accept an invite ---------- */
@@ -205,10 +201,9 @@ export async function join({ params }) {
       h('div.stack',
         h('a.btn.primary.lg.block', { href: '/login' }, 'Sign in'),
         h('p.muted.small.center', 'If you already joined, just sign in with the same email.')),
-    ], { headline: 'Hmm.', sub: 'That invite isn’t active anymore.' });
+    ]);
   }
 
-  const art = { headline: `${invite.business} is waiting for you.`, sub: 'Join to see your shifts any time and get your schedule by email.' };
   const title = h('h1', `Join ${invite.business}`);
   const err = errorBox();
 
@@ -227,10 +222,10 @@ export async function join({ params }) {
         title,
         h('p.sub', `This invite is for ${invite.email}, but you’re signed in as ${store.user.email}.`),
         h('button.btn.primary.lg.block', { type: 'button', onclick: async () => { await signOut(); go(`/join/${params.token}`); } }, 'Sign out and continue'),
-      ], art);
+      ]);
     }
     const btn = h('button.btn.primary.lg.block', { type: 'button', onclick: () => accept({}, btn) }, 'Join the team');
-    return authLayout([title, h('p.sub', `You’re signed in as ${store.user.email}.`), err, btn], art);
+    return authLayout([title, h('p.sub', `You’re signed in as ${store.user.email}.`), err, btn]);
   }
 
   const emailBox = h('input.input', { type: 'email', value: invite.email, readonly: true, style: { background: 'var(--bg)' } });
@@ -243,7 +238,7 @@ export async function join({ params }) {
       h('form.stack', { onsubmit: (e) => { e.preventDefault(); accept({ password: pw.input.value }, submit); } },
         err, field('Email', emailBox), field('Password', pw),
         h('div.row.end', h('a.small', { href: '/forgot' }, 'Forgot your password?')), submit),
-    ], art);
+    ]);
   }
 
   const name = h('input.input', { autocomplete: 'name', required: true, value: invite.name });
@@ -254,5 +249,5 @@ export async function join({ params }) {
     h('p.sub', 'Just pick a password and you’re in.'),
     h('form.stack', { onsubmit: (e) => { e.preventDefault(); accept({ name: name.value, password: pw.input.value }, submit); } },
       err, field('Your name', name), field('Email', emailBox), field('Create a password', pw), submit),
-  ], art);
+  ]);
 }

@@ -3,7 +3,9 @@ import {
   install, runInstall, signOut, go,
 } from '../lib.js';
 
-export async function settingsView() {
+export async function settingsView({ onLive }) {
+  // Never redraw this page on its own, so nothing you're typing gets wiped out.
+  onLive(() => {});
   const biz = store.biz;
   const manager = isManager();
   const owner = biz.me.access === 'owner';

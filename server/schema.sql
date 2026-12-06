@@ -97,3 +97,30 @@ CREATE TABLE IF NOT EXISTS weeks (
   changed_members INTEGER[] NOT NULL DEFAULT '{}',
   PRIMARY KEY (business_id, week_start)
 );
+
+-- What the team actually sees: a copy of each published week, taken when the manager hits Publish.
+-- Edits after that stay in "shifts" (the manager's working copy) until the week is published again.
+CREATE TABLE IF NOT EXISTS posted_shifts (
+  id            INTEGER NOT NULL,
+  business_id   INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id     INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  day           DATE NOT NULL,
+  start_time    TEXT NOT NULL,
+  end_time      TEXT NOT NULL,
+  break_minutes INTEGER NOT NULL DEFAULT 0,
+  role_id       INTEGER REFERENCES roles(id) ON DELETE SET NULL,
+  template_id   INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+  notes         TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (id, day)
+);
+CREATE INDEX IF NOT EXISTS posted_biz_day_idx ON posted_shifts(business_id, day);
+CREATE INDEX IF NOT EXISTS posted_member_day_idx ON posted_shifts(member_id, day);
+
+-- Weeks published before posted_shifts existed: copy what's there now, once.
+ALTER TABLE weeks ADD COLUMN IF NOT EXISTS snapshot_ready BOOLEAN NOT NULL DEFAULT false;
+INSERT INTO posted_shifts (id, business_id, member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes)
+  SELECT s.id, s.business_id, s.member_id, s.day, s.start_time, s.end_time, s.break_minutes, s.role_id, s.template_id, s.notes
+    FROM shifts s JOIN weeks w ON w.business_id = s.business_id AND s.day >= w.week_start AND s.day < w.week_start + 7
+   WHERE NOT w.snapshot_ready
+ON CONFLICT (id, day) DO NOTHING;
+UPDATE weeks SET snapshot_ready = true WHERE NOT snapshot_ready;

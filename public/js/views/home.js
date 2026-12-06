@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, isManager, roleById, memberById, avatar, roleTag, cvar, copyText, loadBusiness,
+  h, icon, api, store, isManager, roleById, memberById, avatar, roleTag, cvar, copyText, loadBusiness, shiftColor,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, relativeDay, greeting, DAY_SHORT,
 } from '../lib.js';
 import { shiftDetails, shiftEditor } from './schedule.js';
@@ -23,24 +23,27 @@ function shiftLine(x, { showPerson = false } = {}) {
   const role = roleById(x.role_id);
   const m = memberById(x.member_id);
   const d = parseKey(x.day);
-  return h('div.shift-line', { class: x.day === todayKey() ? 'today' : x.day < todayKey() ? 'past' : '', style: { '--c': cvar(role?.color || m?.color) } },
+  return h('div.shift-line', { class: x.day === todayKey() ? 'today' : x.day < todayKey() ? 'past' : '', style: { '--c': cvar(shiftColor(x)) } },
     showPerson ? avatar(m, 'sm') : h('div.date', h('div.d', DAY_SHORT[d.getDay()]), h('div.n', d.getDate())),
     h('div.bar'),
     h('div.grow',
       h('div.bold', showPerson ? m?.name : fmtRange(x, false)),
-      h('div.small.muted', showPerson ? fmtRange(x) : [role?.name, fmtHours(shiftHours(x))].filter(Boolean).join(' · '))),
+      h('div.small.muted', showPerson ? fmtRange(x) : [x.day < todayKey() ? 'Done' : null, role?.name, fmtHours(shiftHours(x))].filter(Boolean).join(' · '))),
     showPerson ? roleTag(role) : h('button.btn.icon.ghost.sm', { type: 'button', 'aria-label': 'Details', onclick: () => shiftDetails(x) }, icon('right')));
 }
 
-function nextShiftCard(mine) {
+function nextShiftCard(mine, past = []) {
   const now = nowHM();
   const today = todayKey();
   const next = mine.find((x) => x.day > today || (x.day === today && (x.end_time > now || x.end_time <= x.start_time)));
   if (!next) {
+    const last = past.filter((x) => x.day < today || (x.day === today && x.end_time <= now)).at(-1);
     return h('div.next-shift.off', h('div.ring'),
       h('div.lbl.muted', 'Your next shift'),
-      h('div.when', 'Nothing scheduled'),
-      h('div.muted', 'Enjoy the free time! You’ll get an email when new shifts are posted.'));
+      h('div.when', 'Nothing coming up yet'),
+      h('div.muted', last
+        ? `Your last shift was ${fmtDate(last.day, 'long')}. You’ll get an email as soon as your next shifts are posted.`
+        : 'You’ll get an email as soon as your shifts are posted.'));
   }
   const role = roleById(next.role_id);
   return h('div.next-shift', h('div.ring'),
@@ -75,7 +78,8 @@ export async function homeView() {
   const data = await api(`/b/${biz.business.id}/shifts?from=${week}&to=${addDays(week, 34)}`);
   const all = data.shifts;
   const meId = biz.me.id;
-  const mine = all.filter((x) => x.member_id === meId);
+  // Your own shifts always come from the published schedule, the same thing your team sees.
+  const mine = (data.posted || all).filter((x) => x.member_id === meId);
   const thisWeek = all.filter((x) => x.day < addDays(week, 7));
   const todays = all.filter((x) => x.day === today).sort((a, b) => a.start_time.localeCompare(b.start_time));
   const first = store.user.name.split(' ')[0];
@@ -97,7 +101,7 @@ export async function homeView() {
       head,
       h('div.home-grid',
         h('div.col.stagger',
-          nextShiftCard(upcoming),
+          nextShiftCard(upcoming, mine),
           h('div.card',
             h('div.card-title', h('h3', 'This week'), h('span.pill.teal', fmtHours(weekHours))),
             thisWeekMine.length ? h('div', thisWeekMine.map((x) => shiftLine(x)))
@@ -137,7 +141,7 @@ export async function homeView() {
     let status;
     if (!count && !info) status = h('span.pill', 'Empty');
     else if (!info) status = h('span.pill.sun', h('span.dot'), 'Draft');
-    else if (Number(info.changes)) status = h('span.pill.coral', h('span.dot'), 'Changes not sent');
+    else if (Number(info.changes)) status = h('span.pill.coral', h('span.dot'), 'Not published');
     else status = h('span.pill.teal', h('span.dot'), 'Published');
     return h('a.list-item.tap', { href: start === week ? '/schedule' : `/schedule?week=${start}`, style: { color: 'inherit', textDecoration: 'none' } },
       h('div.grow', h('div.title', label), h('div.sub', `${fmtWeek(start)} · ${count} shift${count === 1 ? '' : 's'}`)),
@@ -147,8 +151,8 @@ export async function homeView() {
   const quick = h('div.card',
     h('div.card-title', h('h3', 'Quick actions')),
     h('div.stack.tight',
-      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => shiftEditor({ day: today, onSaved: () => window.dispatchEvent(new Event('app:route')) }) }, icon('plus'), 'Add a shift'),
-      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => inviteSheet(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:route')); }) }, icon('mail'), 'Invite someone'),
+      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => shiftEditor({ day: today, onSaved: () => window.dispatchEvent(new Event('app:refresh')) }) }, icon('plus'), 'Add a shift'),
+      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => inviteSheet(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:refresh')); }) }, icon('mail'), 'Invite someone'),
       h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => templateEditor({ onSaved: () => loadBusiness(biz.business.id) }) }, icon('layers'), 'New template')));
 
   const myUpcoming = mine.filter((x) => x.day >= today);

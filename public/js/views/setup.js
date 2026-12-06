@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, busy, errorBox, field, segmented, loadBusiness, go, COLOR_NAMES, fmtTime, toast, signOut,
+  h, icon, api, store, busy, errorBox, field, segmented, loadBusiness, go, AUTO_COLORS, fmtTime, toast, signOut,
 } from '../lib.js';
 
 const ROLE_IDEAS = ['Cashier', 'Server', 'Cook', 'Barista', 'Front desk', 'Shift lead', 'Host', 'Stock', 'Cleaning', 'Manager'];
@@ -12,8 +12,10 @@ const TEMPLATE_IDEAS = [
   { name: 'Afternoon', start_time: '12:00', end_time: '17:00', break_minutes: 0, color: 'leaf' },
 ];
 
-export async function setupView({ query }) {
+export async function setupView({ query, onLive }) {
   const creatingAnother = query.get('new') === '1';
+  // If a manager adds this person while they wait here, take them straight to their schedule.
+  onLive(() => { if (!creatingAnother && store.businesses.length) go('/home'); });
   if (store.businesses.length && !creatingAnother) {
     go('/home', { replace: true });
     return h('div');
@@ -139,7 +141,7 @@ export async function setupView({ query }) {
         let i = s.savedRoles.size;
         for (const r of s.roles) {
           if (s.savedRoles.has(r)) continue;
-          const res = await api(`/b/${s.bizId}/roles`, { method: 'POST', body: { name: r, color: COLOR_NAMES[i++ % COLOR_NAMES.length] } });
+          const res = await api(`/b/${s.bizId}/roles`, { method: 'POST', body: { name: r, color: AUTO_COLORS[i++ % AUTO_COLORS.length] } });
           s.savedRoles.set(r, res.role.id);
         }
         await loadBusiness(s.bizId);

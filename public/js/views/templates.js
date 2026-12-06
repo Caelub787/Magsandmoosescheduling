@@ -3,9 +3,26 @@ import {
   dayToggles, toggle, loadBusiness, fmtRange, fmtHours, shiftHours, todayKey, addDays, weekStartOf, parseKey, fmtTime,
 } from '../lib.js';
 
-export async function templatesView({ refresh }) {
+export async function templatesView({ refresh, onLive }) {
   const biz = store.biz;
   const reload = async () => { await loadBusiness(biz.business.id); refresh(); };
+  onLive((types) => { if (types.has('biz') || types.has('all')) refresh(); });
+
+  async function duplicate(t, btn) {
+    const names = new Set(biz.templates.map((x) => x.name));
+    let name = `${t.name} (copy)`;
+    for (let n = 2; names.has(name); n++) name = `${t.name} (copy ${n})`;
+    await busy(btn, async () => {
+      try {
+        await api(`/b/${biz.business.id}/templates`, {
+          method: 'POST',
+          body: { name: name.slice(0, 50), start_time: t.start_time, end_time: t.end_time, break_minutes: t.break_minutes, role_id: t.role_id, color: t.color, notes: t.notes },
+        });
+        toast(`Made a copy: ${name}`);
+        await reload();
+      } catch (ex) { toast(ex.message, { error: true }); }
+    });
+  }
 
   const card = (t) => {
     const role = roleById(t.role_id);
@@ -13,7 +30,9 @@ export async function templatesView({ refresh }) {
       h('div.band'),
       h('div.body',
         h('div.row.between', h('h3.ellipsis', t.name),
-          h('button.btn.icon.ghost.sm', { type: 'button', 'aria-label': `Edit ${t.name}`, onclick: () => templateEditor({ template: t, onSaved: reload }) }, icon('edit'))),
+          h('div.row', { style: { gap: '2px' } },
+            h('button.btn.icon.ghost.sm', { type: 'button', 'aria-label': `Duplicate ${t.name}`, title: 'Duplicate', onclick: (e) => duplicate(t, e.currentTarget) }, icon('copy')),
+            h('button.btn.icon.ghost.sm', { type: 'button', 'aria-label': `Edit ${t.name}`, title: 'Edit', onclick: () => templateEditor({ template: t, onSaved: reload }) }, icon('edit')))),
         h('div.time', `${fmtTime(t.start_time, true)} – ${fmtTime(t.end_time, true)}`),
         h('div.row.wrap', { style: { gap: '6px' } },
           h('span.pill', fmtHours(shiftHours(t))),

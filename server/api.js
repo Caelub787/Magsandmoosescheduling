@@ -5,6 +5,7 @@ import {
 } from './auth.js';
 import { sendEmail, messages, fmtDay, emailProvider } from './email.js';
 import { APP_NAME, appUrl } from './config.js';
+import { openStream, notifyBusiness, notifyUser } from './live.js';
 
 export const api = express.Router();
 
@@ -24,7 +25,7 @@ api.use(loadUser);
 
 /* ---------- small helpers ---------- */
 
-const COLORS = ['teal', 'coral', 'sun', 'lavender', 'sky', 'leaf', 'rose', 'slate'];
+const COLORS = ['red', 'coral', 'orange', 'sun', 'lemon', 'lime', 'leaf', 'mint', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'lavender', 'purple', 'rose', 'brown', 'slate'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -61,11 +62,13 @@ function requireManager(req) {
 
 // Link any invites sent to this email to the account, so people who sign up on their own still join.
 async function linkPendingInvites(user) {
-  await q(
+  const joined = await q(
     `UPDATE members SET user_id = $1, joined_at = now(), invite_token = NULL
-      WHERE lower(email) = lower($2) AND user_id IS NULL`,
+      WHERE lower(email) = lower($2) AND user_id IS NULL RETURNING business_id`,
     [user.id, user.email]
   );
+  // Let managers see "Invited" flip to joined right away.
+  for (const j of joined) notifyBusiness(j.business_id, 'biz');
 }
 
 async function memberships(userId) {
@@ -229,6 +232,15 @@ api.post('/invites/:token/accept', authLimit, async (req, res) => {
   res.json({ ok: true, businessId: inv.business_id });
 });
 
+/* ---------- live updates ---------- */
+
+api.get('/live', async (req, res) => {
+  const user = requireUser(req);
+  const bid = Number.parseInt(req.query.b, 10) || null;
+  const member = bid ? await one('SELECT 1 FROM members WHERE business_id = $1 AND user_id = $2', [bid, user.id]) : null;
+  openStream(req, res, { userId: user.id, businessId: member ? bid : null });
+});
+
 /* ---------- businesses ---------- */
 
 api.post('/businesses', async (req, res) => {
@@ -257,6 +269,16 @@ api.param('bid', async (req, res, next, bid) => {
     if (!member) throw new HttpError(404, 'We couldn’t find that business.');
     req.member = member;
     req.biz = await one('SELECT * FROM businesses WHERE id = $1', [id]);
+    // After any successful change, tell everyone else in this business so their screens update.
+    if (req.method !== 'GET') {
+      const origin = req.get('x-client') || null;
+      res.on('finish', () => {
+        if (res.statusCode >= 400) return;
+        const p = req.path;
+        const type = /\/(shifts|weeks)\b|\/apply$/.test(p) ? 'shifts' : 'biz';
+        notifyBusiness(id, type, origin);
+      });
+    }
     next();
   } catch (err) {
     next(err);
@@ -433,7 +455,6 @@ api.post('/b/:bid/templates/:id/apply', async (req, res) => {
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [req.biz.id, m.id, d, tpl.start_time, tpl.end_time, tpl.break_minutes, tpl.role_id, tpl.id, tpl.notes]
         );
-        await markChanged(t, req.biz.id, d, m.id);
         created++;
       }
     }
@@ -462,6 +483,7 @@ api.post('/b/:bid/members', async (req, res) => {
     [req.biz.id, existingUser?.id || null, mail, name, access, roleId, color(req.body.color), token, randomToken(18), existingUser ? new Date() : null]
   );
 
+  if (existingUser) notifyUser(existingUser.id);
   let emailed = false;
   if (req.body.send !== false) {
     const base = appUrl(req);
@@ -508,20 +530,34 @@ api.delete('/b/:bid/members/:id', async (req, res) => {
   if (!m) throw new HttpError(404, 'Person not found.');
   if (m.access === 'owner') throw bad('The owner can’t be removed.');
   await q('DELETE FROM members WHERE id = $1', [m.id]);
+  notifyUser(m.user_id);
   res.json({ ok: true });
 });
 
 /* ---------- shifts ---------- */
 
-// Remember who was affected by changes to a week that's already out, so "Send update" only emails them.
-async function markChanged(t, bizId, day, memberId) {
-  await t.q(
-    `UPDATE weeks SET changed_members = array_append(array_remove(changed_members, $3::int), $3::int)
-      WHERE business_id = $1 AND $2::date >= week_start AND $2::date < week_start + 7`,
-    [bizId, day, memberId]
+const SHIFT_COLS = 'id, member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes';
+const SAME_COLS = 'member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes';
+
+// For published weeks in a range: who has shifts in the working copy that differ from what the team sees.
+async function weekChanges(bizId, from, to, t = { q }) {
+  return t.q(
+    `SELECT w.week_start, d.member_id
+       FROM weeks w
+       JOIN LATERAL (
+         (SELECT ${SAME_COLS} FROM shifts WHERE business_id = w.business_id AND day >= w.week_start AND day < w.week_start + 7
+          EXCEPT ALL
+          SELECT ${SAME_COLS} FROM posted_shifts WHERE business_id = w.business_id AND day >= w.week_start AND day < w.week_start + 7)
+         UNION ALL
+         (SELECT ${SAME_COLS} FROM posted_shifts WHERE business_id = w.business_id AND day >= w.week_start AND day < w.week_start + 7
+          EXCEPT ALL
+          SELECT ${SAME_COLS} FROM shifts WHERE business_id = w.business_id AND day >= w.week_start AND day < w.week_start + 7)
+       ) d ON true
+      WHERE w.business_id = $1 AND w.week_start <= $3::date AND w.week_start + 6 >= $2::date
+      GROUP BY w.week_start, d.member_id`,
+    [bizId, from, to]
   );
 }
-const db = { q, one };
 
 api.get('/b/:bid/shifts', async (req, res) => {
   const from = checkDate(req.query.from, 'start date');
@@ -529,20 +565,26 @@ api.get('/b/:bid/shifts', async (req, res) => {
   if (to < from || (Date.parse(to) - Date.parse(from)) / 86400_000 > 92) throw bad('That date range is too long.');
   const manager = ['owner', 'manager'].includes(req.member.access);
   const weeks = await q(
-    `SELECT week_start, published_at, cardinality(changed_members) AS changes FROM weeks
+    `SELECT week_start, published_at FROM weeks
       WHERE business_id = $1 AND week_start <= $3::date AND week_start + 6 >= $2::date ORDER BY week_start`,
     [req.biz.id, from, to]
   );
-  const shifts = await q(
-    `SELECT s.id, s.member_id, s.day, s.start_time, s.end_time, s.break_minutes, s.role_id, s.template_id, s.notes
-       FROM shifts s
-      WHERE s.business_id = $1 AND s.day BETWEEN $2 AND $3
-        ${manager ? '' : `AND EXISTS (SELECT 1 FROM weeks w WHERE w.business_id = s.business_id
-                                        AND s.day >= w.week_start AND s.day < w.week_start + 7)`}
-      ORDER BY s.day, s.start_time`,
+  // Everyone sees the published copy. Managers also get their working copy and what's waiting to be published.
+  const posted = await q(
+    `SELECT ${SHIFT_COLS} FROM posted_shifts WHERE business_id = $1 AND day BETWEEN $2 AND $3 ORDER BY day, start_time`,
     [req.biz.id, from, to]
   );
-  res.json({ shifts, weeks });
+  if (!manager) return res.json({ shifts: posted, weeks: weeks.map((w) => ({ week_start: w.week_start, published_at: w.published_at })) });
+  const shifts = await q(
+    `SELECT ${SHIFT_COLS} FROM shifts WHERE business_id = $1 AND day BETWEEN $2 AND $3 ORDER BY day, start_time`,
+    [req.biz.id, from, to]
+  );
+  const changes = await weekChanges(req.biz.id, from, to);
+  for (const w of weeks) {
+    w.changed = changes.filter((c) => c.week_start === w.week_start).map((c) => c.member_id);
+    w.changes = w.changed.length;
+  }
+  res.json({ shifts, posted, weeks });
 });
 
 async function shiftInput(req, existing) {
@@ -568,7 +610,6 @@ api.post('/b/:bid/shifts', async (req, res) => {
      RETURNING id, member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes`,
     [req.biz.id, v.memberId, v.day, v.start, v.end, v.brk, v.roleId, v.tplId, v.notes]
   );
-  await markChanged(db, req.biz.id, v.day, v.memberId);
   res.json({ shift });
 });
 
@@ -583,15 +624,12 @@ api.patch('/b/:bid/shifts/:id', async (req, res) => {
       WHERE id = $9 RETURNING id, member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes`,
     [v.memberId, v.day, v.start, v.end, v.brk, v.roleId, v.tplId, v.notes, old.id]
   );
-  await markChanged(db, req.biz.id, old.day, old.member_id);
-  await markChanged(db, req.biz.id, v.day, v.memberId);
   res.json({ shift });
 });
 
 api.delete('/b/:bid/shifts/:id', async (req, res) => {
   requireManager(req);
   const old = await one('DELETE FROM shifts WHERE id = $1 AND business_id = $2 RETURNING *', [req.params.id, req.biz.id]);
-  if (old) await markChanged(db, req.biz.id, old.day, old.member_id);
   res.json({ ok: true });
 });
 
@@ -613,7 +651,6 @@ api.post('/b/:bid/weeks/:start/copy', async (req, res) => {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [req.biz.id, s.member_id, day, s.start_time, s.end_time, s.break_minutes, s.role_id, s.template_id, s.notes]
       );
-      await markChanged(t, req.biz.id, day, s.member_id);
       created++;
     }
   });
@@ -627,7 +664,6 @@ api.post('/b/:bid/weeks/:start/clear', async (req, res) => {
     'DELETE FROM shifts WHERE business_id = $1 AND day >= $2 AND day < $3 RETURNING member_id, day',
     [req.biz.id, start, addDays(start, 7)]
   );
-  for (const r of removed) await markChanged(db, req.biz.id, r.day, r.member_id);
   res.json({ removed: removed.length });
 });
 
@@ -636,20 +672,34 @@ api.post('/b/:bid/weeks/:start/publish', async (req, res) => {
   const start = checkDate(req.params.start);
   if (weekStartOf(start, req.biz.week_start) !== start) throw bad('That date isn’t the start of a week.');
   const end = addDays(start, 7);
+  const resend = req.body.notify === 'all';
 
-  const existing = await one('SELECT * FROM weeks WHERE business_id = $1 AND week_start = $2', [req.biz.id, start]);
-  const shifts = await q(
-    'SELECT * FROM shifts WHERE business_id = $1 AND day >= $2 AND day < $3 ORDER BY day, start_time',
-    [req.biz.id, start, end]
-  );
-  const notifyAll = !existing || req.body.notify === 'all';
-  const targetIds = new Set(notifyAll ? shifts.map((s) => s.member_id) : existing.changed_members);
+  // Copy the working schedule over to what the team sees, and work out whose week changed.
+  const { firstTime, changedIds, shifts } = await tx(async (t) => {
+    const existing = await t.one('SELECT * FROM weeks WHERE business_id = $1 AND week_start = $2 FOR UPDATE', [req.biz.id, start]);
+    const changed = existing ? (await weekChanges(req.biz.id, start, addDays(start, 6), t)).map((c) => c.member_id) : [];
+    await t.q('DELETE FROM posted_shifts WHERE business_id = $1 AND day >= $2 AND day < $3', [req.biz.id, start, end]);
+    await t.q(
+      `INSERT INTO posted_shifts (${SHIFT_COLS}, business_id)
+       SELECT ${SHIFT_COLS}, business_id FROM shifts WHERE business_id = $1 AND day >= $2 AND day < $3`,
+      [req.biz.id, start, end]
+    );
+    await t.q(
+      `INSERT INTO weeks (business_id, week_start, published_at, snapshot_ready) VALUES ($1, $2, now(), true)
+       ON CONFLICT (business_id, week_start) DO UPDATE SET published_at = now()`,
+      [req.biz.id, start]
+    );
+    const rows = await t.q(
+      `SELECT s.*, tp.color AS template_color FROM shifts s LEFT JOIN templates tp ON tp.id = s.template_id
+        WHERE s.business_id = $1 AND s.day >= $2 AND s.day < $3 ORDER BY s.day, s.start_time`,
+      [req.biz.id, start, end]
+    );
+    return { firstTime: !existing, changedIds: changed, shifts: rows };
+  });
 
-  await q(
-    `INSERT INTO weeks (business_id, week_start, published_at, changed_members) VALUES ($1, $2, now(), '{}')
-     ON CONFLICT (business_id, week_start) DO UPDATE SET published_at = now(), changed_members = '{}'`,
-    [req.biz.id, start]
-  );
+  // First publish (or "email everyone again"): everyone on the week. After that: only people whose shifts changed.
+  const everyone = firstTime || resend;
+  const targetIds = new Set(everyone ? shifts.map((s) => s.member_id) : changedIds);
 
   let emailed = 0;
   let skipped = 0;
@@ -662,24 +712,58 @@ api.post('/b/:bid/weeks/:start/publish', async (req, res) => {
     const roles = new Map((await q('SELECT * FROM roles WHERE business_id = $1', [req.biz.id])).map((r) => [r.id, r]));
     const base = appUrl(req);
     const weekLabel = fmtDay(start).replace(/^\w+, /, '');
-    for (const p of people) {
-      if (p.user_id && p.email_notifications === false) { skipped++; continue; }
-      const msg = messages.schedule({
-        business: req.biz.name, name: p.name, weekLabel,
-        shifts: shifts.filter((s) => s.member_id === p.id),
-        roles, url: base, updated: !notifyAll,
-        joinUrl: p.invite_token ? `${base}/join/${p.invite_token}` : null,
-      });
-      const r = await sendEmail({ to: p.email, toName: p.name, ...msg });
-      if (r.sent) emailed++; else skipped++;
-    }
+    // One email per person, sent a few at a time so publishing stays quick.
+    const queue = people.filter((p) => {
+      if (p.user_id && p.email_notifications === false) { skipped++; return false; }
+      return true;
+    });
+    const worker = async () => {
+      for (let p = queue.shift(); p; p = queue.shift()) {
+        const msg = messages.schedule({
+          business: req.biz.name, name: p.name, weekLabel,
+          shifts: shifts.filter((s) => s.member_id === p.id),
+          roles, url: base, updated: !everyone,
+          joinUrl: p.invite_token ? `${base}/join/${p.invite_token}` : null,
+        });
+        const r = await sendEmail({ to: p.email, toName: p.name, ...msg });
+        if (r.sent) emailed++; else skipped++;
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
   }
   res.json({ ok: true, emailed, skipped, people: targetIds.size, emailReady: Boolean(emailProvider()) });
 });
 
+// Throw away edits made since the last publish, putting the working copy back to what the team sees.
+api.post('/b/:bid/weeks/:start/discard', async (req, res) => {
+  requireManager(req);
+  const start = checkDate(req.params.start);
+  const end = addDays(start, 7);
+  await tx(async (t) => {
+    const week = await t.one('SELECT 1 FROM weeks WHERE business_id = $1 AND week_start = $2 FOR UPDATE', [req.biz.id, start]);
+    if (!week) throw bad('This week hasn’t been published, so there’s nothing to go back to.');
+    // Also take back a shift that was moved out to another week since it was published.
+    await t.q(
+      `DELETE FROM shifts WHERE business_id = $1 AND ((day >= $2 AND day < $3)
+          OR id IN (SELECT id FROM posted_shifts WHERE business_id = $1 AND day >= $2 AND day < $3))`,
+      [req.biz.id, start, end]
+    );
+    await t.q(
+      `INSERT INTO shifts (${SHIFT_COLS}, business_id)
+       SELECT ${SHIFT_COLS}, business_id FROM posted_shifts WHERE business_id = $1 AND day >= $2 AND day < $3`,
+      [req.biz.id, start, end]
+    );
+  });
+  res.json({ ok: true });
+});
+
 api.post('/b/:bid/weeks/:start/unpublish', async (req, res) => {
   requireManager(req);
-  await q('DELETE FROM weeks WHERE business_id = $1 AND week_start = $2', [req.biz.id, checkDate(req.params.start)]);
+  const start = checkDate(req.params.start);
+  await tx(async (t) => {
+    await t.q('DELETE FROM weeks WHERE business_id = $1 AND week_start = $2', [req.biz.id, start]);
+    await t.q('DELETE FROM posted_shifts WHERE business_id = $1 AND day >= $2 AND day < $3', [req.biz.id, start, addDays(start, 7)]);
+  });
   res.json({ ok: true });
 });
 

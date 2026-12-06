@@ -18,9 +18,8 @@ export async function calendarFeed(req, res, next) {
     );
     if (!member) return res.status(404).send('Calendar not found');
     const shifts = await q(
-      `SELECT s.*, r.name AS role_name FROM shifts s LEFT JOIN roles r ON r.id = s.role_id
+      `SELECT s.*, r.name AS role_name FROM posted_shifts s LEFT JOIN roles r ON r.id = s.role_id
         WHERE s.member_id = $1 AND s.day >= current_date - 60 AND s.day <= current_date + 180
-          AND EXISTS (SELECT 1 FROM weeks w WHERE w.business_id = s.business_id AND s.day >= w.week_start AND s.day < w.week_start + 7)
         ORDER BY s.day`,
       [member.id]
     );

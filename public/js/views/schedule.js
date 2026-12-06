@@ -1,13 +1,13 @@
 import {
   h, icon, api, store, isManager, roleById, memberById, templateById, toast, busy, errorBox, field, sheet, confirmDialog,
-  popMenu, avatar, roleTag, cvar, empty, toggle, segmented,
+  popMenu, avatar, roleTag, cvar, empty, toggle, segmented, shiftColor,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, DAY_SHORT,
 } from '../lib.js';
 import { applyTemplateSheet } from './templates.js';
 
 const narrow = () => matchMedia('(max-width: 860px)').matches;
 
-export async function scheduleView({ query, onCleanup }) {
+export async function scheduleView({ query, onCleanup, onLive }) {
   const biz = store.biz.business;
   const manager = isManager();
   const ws = biz.week_start;
@@ -21,6 +21,8 @@ export async function scheduleView({ query, onCleanup }) {
     onlyMe: !manager && localStorage.getItem('onlyMe') === '1',
     seen: new Set(),
     dir: 0,
+    bannerKind: null,
+    loadNo: 0,
   };
   s.day = today >= s.week && today < addDays(s.week, 7) ? today : s.week;
 
@@ -30,7 +32,9 @@ export async function scheduleView({ query, onCleanup }) {
 
   async function load(dir = 0) {
     s.dir = dir;
+    const no = ++s.loadNo;
     const data = await api(`/b/${biz.id}/shifts?from=${s.week}&to=${addDays(s.week, 6)}`);
+    if (no !== s.loadNo) return;
     s.shifts = data.shifts;
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
     s.seen = new Set();
@@ -38,14 +42,35 @@ export async function scheduleView({ query, onCleanup }) {
     s.seen = new Set(s.shifts.map((x) => x.id));
   }
 
+  // Quietly fetch the latest (after our own save, or when someone else changes something).
   async function reload() {
+    const no = ++s.loadNo;
     const data = await api(`/b/${biz.id}/shifts?from=${s.week}&to=${addDays(s.week, 6)}`);
+    if (no !== s.loadNo) return;
     s.shifts = data.shifts;
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
     s.dir = 0;
     draw();
     s.seen = new Set(s.shifts.map((x) => x.id));
   }
+
+  // Show our own change instantly, then double check with the server in the background.
+  function saved(change) {
+    if (change?.action === 'delete') {
+      s.shifts = s.shifts.filter((x) => x.id !== change.id);
+    } else if (change?.shift) {
+      const x = change.shift;
+      s.shifts = s.shifts.filter((y) => y.id !== x.id);
+      if (x.day >= s.week && x.day < addDays(s.week, 7)) s.shifts.push(x);
+      s.shifts.sort((a, b) => (a.day + a.start_time).localeCompare(b.day + b.start_time));
+    }
+    s.dir = 0;
+    draw();
+    s.seen = new Set(s.shifts.map((y) => y.id));
+    return reload().catch(() => {});
+  }
+
+  onLive(() => { reload().catch(() => {}); });
 
   function changeWeek(delta) {
     goToWeek(addDays(s.week, delta * 7), delta);
@@ -76,20 +101,30 @@ export async function scheduleView({ query, onCleanup }) {
   }
 
   /* ---------- status banner ---------- */
+  const changedSet = () => new Set(s.weekInfo?.changed || []);
+
   function drawBanner() {
-    banner.replaceChildren();
-    if (!manager) return;
+    if (!manager) { banner.replaceChildren(); return; }
     const info = s.weekInfo;
     const count = s.shifts.length;
+    const n = Number(info?.changes || 0);
+    // Only slide the banner in when its message actually changes.
+    const kind = `${info ? (n ? 'changes' : 'live') : 'draft'}|${count ? 1 : 0}|${n}`;
+    const same = kind === s.bannerKind;
+    s.bannerKind = kind;
+    banner.replaceChildren();
+    banner.classList.toggle('quiet', same);
     if (!info) {
       banner.append(h('div.status-banner.draft', icon('eyeoff'),
         h('div.grow', h('b', 'Draft. '), count ? 'Your team can’t see this week yet.' : 'Add some shifts, then publish when you’re ready.'),
-        count ? h('button.btn.sm.primary', { type: 'button', onclick: publish }, icon('send'), 'Publish') : null));
-    } else if (Number(info.changes) > 0) {
-      const n = Number(info.changes);
+        count ? h('button.btn.sm.primary', { type: 'button', onclick: () => publish() }, icon('send'), 'Publish') : null));
+    } else if (n > 0) {
       banner.append(h('div.status-banner.changes', icon('bell'),
-        h('div.grow', h('b', 'You made changes. '), `${n} ${n === 1 ? 'person hasn’t' : 'people haven’t'} been emailed about them yet.`),
-        h('button.btn.sm.coral', { type: 'button', onclick: () => publish('changes') }, icon('send'), 'Send update')));
+        h('div.grow', h('b', 'Changes not published. '),
+          `Your team still sees the old version for ${n} ${n === 1 ? 'person' : 'people'}.`),
+        h('div.row', { style: { gap: '8px' } },
+          h('button.btn.sm.ghost', { type: 'button', onclick: discard }, 'Undo changes'),
+          h('button.btn.sm.coral', { type: 'button', onclick: () => publish() }, icon('send'), 'Publish'))));
     } else {
       banner.append(h('div.status-banner.live', icon('eye'),
         h('div.grow', h('b', 'Published. '), 'Your team can see this week.')));
@@ -100,17 +135,18 @@ export async function scheduleView({ query, onCleanup }) {
   function chip(x) {
     const role = roleById(x.role_id);
     const tpl = templateById(x.template_id);
-    const color = role?.color || tpl?.color || memberById(x.member_id)?.color;
+    const color = shiftColor(x);
     const content = [h('div.t', fmtRange(x)), role ? h('div.r.ellipsis', role.name) : tpl ? h('div.r.ellipsis', tpl.name) : null];
     const style = { '--c': cvar(color), ...(s.seen.has(x.id) ? { animation: 'none' } : {}) };
     return h('button.shift-chip', {
       type: 'button', style, title: x.notes || '',
-      onclick: () => (manager ? shiftEditor({ shift: x, onSaved: reload }) : shiftDetails(x)),
+      onclick: () => (manager ? shiftEditor({ shift: x, onSaved: saved }) : shiftDetails(x)),
     }, content);
   }
 
   function weekGrid() {
     const list = people();
+    const changed = manager ? changedSet() : new Set();
     const ds = days();
     const byCell = new Map();
     for (const x of s.shifts) {
@@ -127,7 +163,8 @@ export async function scheduleView({ query, onCleanup }) {
       const hrs = mine.reduce((a, x) => a + shiftHours(x), 0);
       return h('tr',
         h('td.person', h('div.row', avatar(m, 'sm'),
-          h('div.grow', h('div.name.ellipsis', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : ''),
+          h('div.grow', h('div.name.ellipsis', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : '',
+            changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
             h('div.hrs', mine.length ? fmtHours(hrs) : roleById(m.role_id)?.name || (m.joined ? 'No shifts' : 'Invited'))))),
         ds.map((d) => {
           const cell = byCell.get(`${m.id}|${d}`) || [];
@@ -135,7 +172,7 @@ export async function scheduleView({ query, onCleanup }) {
             cell.map(chip),
             manager ? h(`button.add${cell.length ? '.small' : ''}`, {
               type: 'button', 'aria-label': `Add a shift for ${m.name} on ${fmtDate(d)}`,
-              onclick: () => shiftEditor({ memberId: m.id, day: d, onSaved: reload }),
+              onclick: () => shiftEditor({ memberId: m.id, day: d, onSaved: saved }),
             }, icon('plus')) : null);
         }));
     });
@@ -162,16 +199,18 @@ export async function scheduleView({ query, onCleanup }) {
     }));
 
     const list = people();
+    const changed = manager ? changedSet() : new Set();
     const working = list.filter((m) => s.shifts.some((x) => x.member_id === m.id && x.day === s.day));
     const off = list.filter((m) => !working.includes(m));
     const row = (m) => {
       const mine = s.shifts.filter((x) => x.member_id === m.id && x.day === s.day);
       return h('div.person-row', avatar(m),
         h('div.shifts',
-          h('div.bold', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : ''),
+          h('div.bold', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : '',
+            changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
           mine.length ? mine.map(chip) : h('div.off', 'Off'),
-          manager && mine.length ? h('button.link-btn.small', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => shiftEditor({ memberId: m.id, day: s.day, onSaved: reload }) }, '+ Add another') : null),
-        manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, onSaved: reload }) }, icon('plus')) : null);
+          manager && mine.length ? h('button.link-btn.small', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => shiftEditor({ memberId: m.id, day: s.day, onSaved: saved }) }, '+ Add another') : null),
+        manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, onSaved: saved }) }, icon('plus')) : null);
     };
 
     const listCard = h('div.card.flush.day-list',
@@ -190,7 +229,7 @@ export async function scheduleView({ query, onCleanup }) {
       const dx = e.changedTouches[0].clientX - sx;
       const dy = e.changedTouches[0].clientY - sy;
       sx = null;
-      if (Math.abs(dx) < 60 || Math.abs(dy) > 50) return;
+      if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 2.5) return;
       const i = ds.indexOf(s.day) + (dx < 0 ? 1 : -1);
       if (i < 0) changeWeek(-1);
       else if (i > 6) changeWeek(1);
@@ -224,40 +263,57 @@ export async function scheduleView({ query, onCleanup }) {
   }
 
   /* ---------- actions ---------- */
-  async function publish(mode) {
-    const changesOnly = mode === 'changes';
-    const affected = changesOnly ? Number(s.weekInfo?.changes || 0) : new Set(s.shifts.map((x) => x.member_id)).size;
-    let emailAll = true;
-    const go2 = h('button.btn.primary', { type: 'button' }, icon('send'), changesOnly ? 'Send update' : 'Publish');
+  function publish() {
+    const info = s.weekInfo;
+    const update = Boolean(info);
+    const people = update ? Number(info.changes || 0) : new Set(s.shifts.map((x) => x.member_id)).size;
+    const who = `${people} ${people === 1 ? 'person' : 'people'}`;
+    const canEmail = store.biz.emailReady && people > 0;
+    const quietBtn = h(`button.btn${canEmail ? '' : '.primary'}`, { type: 'button' }, canEmail ? 'Don’t send emails' : 'Publish');
+    const emailBtn = canEmail ? h('button.btn.primary', { type: 'button' }, icon('send'), 'Publish and email') : null;
     const cancel = h('button.btn.ghost', { type: 'button' }, 'Not yet');
     const sh = sheet({
-      title: changesOnly ? 'Send the update?' : `Publish ${fmtWeek(s.week)}?`,
+      title: update ? 'Publish your changes?' : `Publish ${fmtWeek(s.week)}?`,
       body: h('div.stack',
-        h('p', { style: { color: 'var(--ink-2)' } }, changesOnly
-          ? `${affected} ${affected === 1 ? 'person' : 'people'} with changes will get an email with their updated week.`
-          : `Your team will be able to see this week, and ${affected} ${affected === 1 ? 'person' : 'people'} will get an email with their shifts.`),
-        h('div.setting-row', h('div', h('div.bold', 'Send emails'), h('div.small.muted', 'Turn off to publish quietly.')), toggle(true, (v) => { emailAll = v; }, 'Send emails')),
-        !store.biz.emailReady ? h('p.form-note', 'Email isn’t set up on the server yet, so nobody will be emailed. The schedule will still show up in the app.') : null),
-      foot: [cancel, go2],
+        h('p', { style: { color: 'var(--ink-2)' } }, update
+          ? 'Your team will see the new version right away.'
+          : 'Your team will be able to see this week right away.'),
+        canEmail ? h('p', { style: { color: 'var(--ink-2)' } }, update
+          ? `You can also email the ${who} whose shifts changed, or publish without emailing anyone.`
+          : `You can also email the ${who} on this week their shifts, or publish without emailing anyone.`) : null,
+        !store.biz.emailReady ? h('p.form-note', 'Email isn’t set up on the server yet, so nobody will be emailed. The schedule still shows up in the app.') : null),
+      foot: [cancel, quietBtn, emailBtn],
     });
     cancel.onclick = () => sh.close();
-    go2.onclick = () => busy(go2, async () => {
+    const run = (send, btn) => busy(btn, async () => {
       try {
-        const res = await api(`/b/${biz.id}/weeks/${s.week}/publish`, { method: 'POST', body: { send: emailAll } });
+        const res = await api(`/b/${biz.id}/weeks/${s.week}/publish`, { method: 'POST', body: { send } });
         sh.close();
         await reload();
-        if (emailAll && res.emailed) toast(`${changesOnly ? 'Update sent' : 'Published'}! ${res.emailed} email${res.emailed === 1 ? '' : 's'} sent.`);
-        else toast(changesOnly ? 'Changes saved.' : 'Published! Your team can see it now.');
+        if (send && res.emailed) toast(`Published! ${res.emailed} email${res.emailed === 1 ? '' : 's'} sent.`);
+        else toast('Published! Your team can see it now.');
       } catch (err) { toast(err.message, { error: true }); }
     });
+    quietBtn.onclick = () => run(false, quietBtn);
+    if (emailBtn) emailBtn.onclick = () => run(true, emailBtn);
+  }
+
+  async function discard() {
+    if (!await confirmDialog({ title: 'Undo your changes?', text: 'This week goes back to exactly what your team sees now. Nobody gets an email.', ok: 'Undo changes' })) return;
+    try {
+      await api(`/b/${biz.id}/weeks/${s.week}/discard`, { method: 'POST', body: {} });
+      await reload();
+      toast('Changes undone.');
+    } catch (err) { toast(err.message, { error: true }); }
   }
 
   function more(anchor) {
     const items = [
-      { icon: 'plus', label: 'Add a shift', onClick: () => shiftEditor({ day: s.day || s.week, onSaved: reload }) },
+      { icon: 'plus', label: 'Add a shift', onClick: () => shiftEditor({ day: s.day || s.week, onSaved: saved }) },
       { icon: 'layers', label: 'Use a template', onClick: () => applyTemplateSheet({ from: s.week, to: addDays(s.week, 6), onDone: reload }) },
       { icon: 'copy', label: 'Copy last week', onClick: copyLastWeek },
-      s.weekInfo ? { icon: 'send', label: 'Email everyone again', onClick: () => resendAll() } : null,
+      s.weekInfo && Number(s.weekInfo.changes) ? { icon: 'undo', label: 'Undo unpublished changes', onClick: discard } : null,
+      s.weekInfo && !Number(s.weekInfo.changes) ? { icon: 'send', label: 'Email everyone again', onClick: () => resendAll() } : null,
       s.weekInfo ? { icon: 'eyeoff', label: 'Unpublish this week', onClick: unpublish } : null,
       s.shifts.length ? { icon: 'trash', label: 'Clear this week', danger: true, onClick: clearWeek } : null,
     ];
@@ -309,7 +365,7 @@ export async function scheduleView({ query, onCleanup }) {
 
   const actions = manager
     ? h('div.sched-actions',
-      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, onSaved: reload }) }, icon('plus'), 'Add shift'),
+      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, onSaved: saved }) }, icon('plus'), 'Add shift'),
       h('button.btn.icon.sm', { type: 'button', 'aria-label': 'More options', onclick: (e) => more(e.currentTarget) }, icon('more')))
     : h('div.sched-actions', segmented([[false, 'Everyone'], [true, 'Just me']], s.onlyMe, (v) => {
       s.onlyMe = v;
@@ -353,7 +409,7 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
   const biz = store.biz.business;
   const editing = Boolean(shift);
   const v = {
-    member_id: shift?.member_id ?? memberId ?? store.biz.members[0]?.id,
+    member_id: shift?.member_id ?? memberId ?? null,
     day: shift?.day ?? day ?? todayKey(),
     start_time: shift?.start_time ?? '09:00',
     end_time: shift?.end_time ?? '17:00',
@@ -364,7 +420,8 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
   };
   const err = errorBox();
 
-  const who = h('select.select', { onchange: (e) => { v.member_id = Number(e.target.value); } },
+  const who = h('select.select', { onchange: (e) => { v.member_id = Number(e.target.value) || null; } },
+    v.member_id ? null : h('option', { value: '', selected: true, disabled: true }, 'Pick a person'),
     store.biz.members.map((m) => h('option', { value: m.id, selected: m.id === v.member_id }, m.name)));
   const date = h('input.input', { type: 'date', value: v.day, required: true, onchange: (e) => { v.day = e.target.value; } });
   const start = h('input.input', { type: 'time', value: v.start_time, step: 300 });
@@ -435,13 +492,15 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
   cancel.onclick = () => s.close();
   save.onclick = () => busy(save, async () => {
     err.clear();
+    if (!who.value) { err.show('Pick who is working this shift.'); return; }
     const body = { ...v, member_id: Number(who.value), day: date.value, start_time: start.value, end_time: end.value, break_minutes: Number(brk.value), role_id: role.value ? Number(role.value) : null, notes: notes.value };
     try {
-      if (editing) await api(`/b/${biz.id}/shifts/${shift.id}`, { method: 'PATCH', body });
-      else await api(`/b/${biz.id}/shifts`, { method: 'POST', body });
+      const res = editing
+        ? await api(`/b/${biz.id}/shifts/${shift.id}`, { method: 'PATCH', body })
+        : await api(`/b/${biz.id}/shifts`, { method: 'POST', body });
       s.close();
       toast(editing ? 'Shift updated' : 'Shift added');
-      await onSaved?.();
+      onSaved?.({ action: editing ? 'update' : 'add', shift: res.shift });
     } catch (ex) { err.show(ex.message); }
   });
   if (del) {
@@ -450,7 +509,7 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
         await api(`/b/${biz.id}/shifts/${shift.id}`, { method: 'DELETE' });
         s.close();
         toast('Shift removed');
-        await onSaved?.();
+        onSaved?.({ action: 'delete', id: shift.id });
       } catch (ex) { err.show(ex.message); }
     });
   }

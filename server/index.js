@@ -16,7 +16,8 @@ const PORT = process.env.PORT || 3000;
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(compression());
+// Live update streams must not be compressed, or messages would sit in a buffer.
+app.use(compression({ filter: (req, res) => !req.path.startsWith('/api/live') && compression.filter(req, res) }));
 
 app.use((req, res, next) => {
   res.set({

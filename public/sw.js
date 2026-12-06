@@ -44,7 +44,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/cal/') || url.pathname === '/sw.js' || url.pathname === '/healthz') return;
+  if (url.pathname.startsWith('/cal/') || url.pathname.startsWith('/api/live') || url.pathname === '/sw.js' || url.pathname === '/healthz') return;
 
   // Data: always try the network first, fall back to the last copy so schedules work offline.
   if (url.pathname.startsWith('/api/')) {
