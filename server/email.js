@@ -184,6 +184,52 @@ export const messages = {
     };
   },
 
+  reminder({ business, name, day, start_time, end_time, role_name, notes, url }) {
+    const when = `${fmtDay(day, true)}, ${fmtTime(start_time)} to ${fmtTime(end_time)}`;
+    return {
+      subject: `Reminder: you work ${fmtDay(day)} at ${fmtTime(start_time)}`,
+      html: layout({
+        preheader: when,
+        heading: `See you soon, ${esc(name.split(' ')[0])}`,
+        body: `<p style="margin:0 0 12px;">Just a reminder about your shift at ${esc(business)}:</p>
+               <p style="margin:0;font-size:18px;"><strong>${esc(when)}</strong>${role_name ? `<br><span style="color:#5b6a67;">${esc(role_name)}</span>` : ''}</p>
+               ${notes ? `<p style="margin:12px 0 0;color:#5b6a67;">${esc(notes)}</p>` : ''}`,
+        button: { label: 'See my schedule', url },
+      }),
+      text: `Reminder: you work ${when} at ${business}.${notes ? ` ${notes}` : ''}\n\n${url}`,
+    };
+  },
+
+  timeOffAsked({ business, name, start, end, note, url }) {
+    const when = start === end ? fmtDay(start) : `${fmtDay(start)} to ${fmtDay(end)}`;
+    return {
+      subject: `${name} asked for time off`,
+      html: layout({
+        preheader: when,
+        heading: `${esc(name.split(' ')[0])} asked for time off`,
+        body: `<p style="margin:0 0 12px;"><strong>${esc(name)}</strong> at ${esc(business)} would like <strong>${esc(when)}</strong> off.</p>
+               ${note ? `<p style="margin:0;color:#5b6a67;">“${esc(note)}”</p>` : ''}`,
+        button: { label: 'Answer the request', url },
+      }),
+      text: `${name} asked for time off: ${when}.${note ? `\n\n"${note}"` : ''}\n\nAnswer it here: ${url}`,
+    };
+  },
+
+  timeOffAnswer({ business, name, start, end, approved, url }) {
+    const when = start === end ? fmtDay(start) : `${fmtDay(start)} to ${fmtDay(end)}`;
+    return {
+      subject: approved ? `Your time off was approved` : `About your time off request`,
+      html: layout({
+        heading: approved ? `You're all set, ${esc(name.split(' ')[0])}` : `Hi ${esc(name.split(' ')[0])}`,
+        body: approved
+          ? `<p style="margin:0;">Your time off for <strong>${esc(when)}</strong> at ${esc(business)} was approved.</p>`
+          : `<p style="margin:0;">Your time off request for <strong>${esc(when)}</strong> at ${esc(business)} wasn't approved. Talk to your manager if you have questions.</p>`,
+        button: { label: 'Open the app', url },
+      }),
+      text: approved ? `Your time off for ${when} was approved.` : `Your time off request for ${when} wasn't approved.`,
+    };
+  },
+
   reset({ name, url }) {
     return {
       subject: `Reset your ${APP_NAME} password`,

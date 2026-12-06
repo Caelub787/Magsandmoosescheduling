@@ -1,6 +1,6 @@
 import {
   h, icon, api, store, isManager, busy, errorBox, field, toggle, segmented, toast, avatar, confirmDialog, copyText,
-  install, runInstall, signOut, go,
+  install, runInstall, signOut, go, browserZone,
 } from '../lib.js';
 
 export async function settingsView({ onLive }) {
@@ -96,6 +96,7 @@ export async function settingsView({ onLive }) {
     const bErr = errorBox();
     const bName = h('input.input', { value: biz.business.name, maxlength: 80 });
     let weekStart = biz.business.week_start;
+    let reminder = biz.business.reminder_hours || 0;
     const bSave = h('button.btn.primary.sm', { type: 'submit' }, 'Save');
     business = h('form.card', {
       onsubmit: (e) => {
@@ -103,7 +104,10 @@ export async function settingsView({ onLive }) {
         busy(bSave, async () => {
           bErr.clear();
           try {
-            const res = await api(`/b/${biz.business.id}`, { method: 'PATCH', body: { name: bName.value, week_start: weekStart } });
+            const res = await api(`/b/${biz.business.id}`, {
+              method: 'PATCH',
+              body: { name: bName.value, week_start: weekStart, reminder_hours: reminder || null, ...(biz.business.timezone ? {} : { timezone: browserZone() }) },
+            });
             biz.business = res.business;
             const entry = store.businesses.find((b) => b.id === res.business.id);
             if (entry) entry.name = res.business.name;
@@ -117,7 +121,10 @@ export async function settingsView({ onLive }) {
     h('div.stack',
       bErr,
       field('Business name', bName),
-      h('div.field', h('div.label', 'Week starts on'), h('div', segmented([[0, 'Sunday'], [1, 'Monday']], weekStart, (v) => { weekStart = v; })))),
+      h('div.field', h('div.label', 'Week starts on'), h('div', segmented([[0, 'Sunday'], [1, 'Monday']], weekStart, (v) => { weekStart = v; }))),
+      h('div.field', h('div.label', 'Shift reminder emails'),
+        h('div', segmented([[0, 'Off'], [12, '12 hours before'], [24, '24 hours before']], reminder, (v) => { reminder = v; })),
+        h('div.hint', `Everyone gets an email before each published shift. People who turned off schedule emails won’t get them.${biz.business.timezone ? ` Times are in ${biz.business.timezone.replace(/_/g, ' ')}.` : ''}`))),
     h('div.row.between', { style: { marginTop: '16px' } },
       owner ? h('button.btn.danger.sm', {
         type: 'button',
@@ -156,6 +163,13 @@ export async function settingsView({ onLive }) {
     },
   }, 'Leave this business') : null;
 
+  // Managers don't have Availability in the phone tab bar, so link it here.
+  const myAvail = manager ? h('a.card.link-card', { href: '/availability' },
+    h('div.row', { style: { gap: '14px' } },
+      h('div.ico-round', icon('clock')),
+      h('div.grow', h('div.bold', 'Your availability'), h('div.small.muted', 'When you can work, hours you’d like and time off.')),
+      h('span.muted', icon('right')))) : null;
+
   const account = h('div.card',
     h('div.stack.tight',
       h('button.btn.block', { type: 'button', onclick: signOut }, icon('logout'), 'Sign out'),
@@ -165,6 +179,6 @@ export async function settingsView({ onLive }) {
   return h('div',
     h('div.page-head', h('div', h('h1', manager ? 'Settings' : 'Me'), h('p', 'Your account and how the app works for you.'))),
     h('div.settings-grid',
-      h('div.col.stagger', profile, notify, password),
+      h('div.col.stagger', myAvail, profile, notify, password),
       h('div.col.stagger', installCard, emailNote, business, calendar, account)));
 }

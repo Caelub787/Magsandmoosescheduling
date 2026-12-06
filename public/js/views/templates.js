@@ -2,6 +2,7 @@ import {
   h, icon, api, store, busy, errorBox, field, sheet, confirmDialog, toast, avatar, roleTag, roleById, cvar, colorPicker, empty,
   dayToggles, toggle, loadBusiness, fmtRange, fmtHours, shiftHours, todayKey, addDays, weekStartOf, parseKey, fmtTime,
 } from '../lib.js';
+import { daysText } from '../rules.js';
 
 export async function templatesView({ refresh, onLive }) {
   const biz = store.biz;
@@ -16,7 +17,7 @@ export async function templatesView({ refresh, onLive }) {
       try {
         await api(`/b/${biz.business.id}/templates`, {
           method: 'POST',
-          body: { name: name.slice(0, 50), start_time: t.start_time, end_time: t.end_time, break_minutes: t.break_minutes, role_id: t.role_id, color: t.color, notes: t.notes },
+          body: { name: name.slice(0, 50), start_time: t.start_time, end_time: t.end_time, break_minutes: t.break_minutes, role_id: t.role_id, color: t.color, notes: t.notes, days: t.days, staff: t.staff },
         });
         toast(`Made a copy: ${name}`);
         await reload();
@@ -37,7 +38,8 @@ export async function templatesView({ refresh, onLive }) {
         h('div.row.wrap', { style: { gap: '6px' } },
           h('span.pill', fmtHours(shiftHours(t))),
           t.break_minutes ? h('span.pill', `${t.break_minutes} min break`) : null,
-          roleTag(role)),
+          roleTag(role),
+          t.days?.length ? h('span.pill', `${daysText(t.days)}${t.staff > 1 ? ` · ${t.staff} people` : ''}`) : null),
         t.notes ? h('p.small.muted', { style: { marginTop: '10px' } }, t.notes) : null),
       h('div.foot',
         h('button.btn.soft.sm.block', { type: 'button', onclick: () => applyTemplateSheet({ template: t }) }, icon('users'), 'Add to people')));
@@ -73,6 +75,8 @@ export function templateEditor({ template, onSaved }) {
     role_id: template?.role_id ?? null,
     color: template?.color || 'teal',
     notes: template?.notes || '',
+    days: [...(template?.days || [])],
+    staff: template?.staff || 1,
   };
   const err = errorBox();
   const name = h('input.input', { value: v.name, placeholder: 'Like “Opening” or “Weekend close”', maxlength: 50 });
@@ -86,6 +90,13 @@ export function templateEditor({ template, onSaved }) {
   const upd = () => { total.textContent = fmtHours(shiftHours({ start_time: start.value || '00:00', end_time: end.value || '00:00', break_minutes: Number(brk.value) })); };
   start.oninput = upd; end.oninput = upd; brk.onchange = upd; upd();
 
+  const staffNum = h('span.num', String(v.staff));
+  const stepStaff = (d) => { v.staff = Math.min(20, Math.max(1, v.staff + d)); staffNum.textContent = String(v.staff); };
+  const staffStep = h('div.stepper',
+    h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Fewer people', onclick: () => stepStaff(-1) }, '−'),
+    staffNum,
+    h('button.btn.icon.sm', { type: 'button', 'aria-label': 'More people', onclick: () => stepStaff(1) }, '+'));
+
   const save = h('button.btn.primary', { type: 'button' }, editing ? 'Save' : 'Create template');
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const del = editing ? h('button.btn.danger.left', { type: 'button' }, icon('trash'), 'Delete') : null;
@@ -98,6 +109,10 @@ export function templateEditor({ template, onSaved }) {
       h('div.grid-2', field('Starts', start), field('Ends', end)),
       h('div.grid-2', field('Break', brk), field('Role', role)),
       h('div.field', h('div.label', 'Color'), colorPicker(v.color, (c) => { v.color = c; })),
+      h('div.field', h('div.label', 'Usually runs on'),
+        dayToggles(v.days, (d) => { v.days = d; }, store.biz.business.week_start),
+        h('div.hint', 'Optional. Used by “Fill the week” on the Schedule page.')),
+      h('div.field', h('div.label', 'People needed each time'), staffStep),
       field('Notes', notes),
       h('div.row.end', total)),
     foot: [del, cancel, save],
@@ -105,7 +120,7 @@ export function templateEditor({ template, onSaved }) {
   cancel.onclick = () => s.close();
   save.onclick = () => busy(save, async () => {
     err.clear();
-    const body = { name: name.value, start_time: start.value, end_time: end.value, break_minutes: Number(brk.value), role_id: role.value ? Number(role.value) : null, color: v.color, notes: notes.value };
+    const body = { name: name.value, start_time: start.value, end_time: end.value, break_minutes: Number(brk.value), role_id: role.value ? Number(role.value) : null, color: v.color, notes: notes.value, days: v.days, staff: v.staff };
     try {
       if (editing) await api(`/b/${bizId}/templates/${template.id}`, { method: 'PATCH', body });
       else await api(`/b/${bizId}/templates`, { method: 'POST', body });

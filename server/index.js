@@ -5,6 +5,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate, pool } from './db.js';
+import { startReminders, maybeSendReminders } from './reminders.js';
 import { api } from './api.js';
 import { calendarFeed } from './calendar.js';
 import { APP_NAME } from './config.js';
@@ -29,6 +30,7 @@ app.use((req, res, next) => {
 });
 
 app.get('/healthz', async (req, res) => {
+  maybeSendReminders();
   try { await pool.query('SELECT 1'); res.send('ok'); } catch { res.status(503).send('db down'); }
 });
 
@@ -98,6 +100,7 @@ app.use((req, res) => res.status(404).send('Not found'));
 migrate()
   .then(() => {
     app.listen(PORT, () => console.log(`${APP_NAME} is running on http://localhost:${PORT}`));
+    startReminders();
   })
   .catch((err) => {
     console.error('Could not set up the database:', err.message);

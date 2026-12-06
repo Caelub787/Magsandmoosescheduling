@@ -9,6 +9,10 @@ A friendly scheduling app for small teams. Works on phones and computers, and ca
 * Invite employees by email. They click the link, pick a password, and they're in
 * Build the week, then hit **Publish**. Everyone gets their own schedule by email
 * Change something after publishing? Your team keeps seeing the old version until you hit **Publish** again, and you choose whether to email the people affected
+* Employees set their availability (times they can't work, shifts they'd like, repeating every week or just once), the hours they want each week, notes, and time off requests
+* While building the schedule you see everyone's availability right in the grid. Shifts that clash get a red flag, but you can always add them anyway
+* **Fill the week** hands out your template shifts based on availability, hours wanted, roles and regular shifts you set for people
+* Optional reminder emails 12 or 24 hours before each shift
 * Employees see their next shift, their week, and who's working with them
 * Calendar sync so shifts show up in Google Calendar, Apple Calendar or Outlook
 * Works offline for viewing, and installs to the home screen (no app store)
@@ -63,6 +67,15 @@ Add these in Render under your service's **Environment** tab:
 | `APP_URL` | Your own web address if you connect a custom domain |
 
 If no email key is set, the app still works. Invites show a link you can copy and text to people instead.
+
+## Keeping it awake for reminder emails
+
+Render's free plan falls asleep after 15 minutes with nobody using it, and a sleeping app can't send shift reminders. The fix is free:
+
+1. Sign up at **uptimerobot.com** (free).
+2. Add a new monitor: type **HTTP(s)**, URL `https://YOUR-APP.onrender.com/healthz`, every **5 minutes**.
+
+That keeps the app awake (it also makes it open faster for everyone). One app running all month fits inside Render's free hours.
 
 ## Installing the app on a phone or computer
 

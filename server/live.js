@@ -5,6 +5,14 @@
 const byBusiness = new Map(); // business id -> Set of connections
 const byUser = new Map(); // user id -> Set of connections
 
+// Change counters, so an app whose live connection got cut can still notice something changed
+// by asking now and then (see stamp()). BOOT changes on every restart.
+const BOOT = Date.now().toString(36);
+const bizCount = new Map();
+const userCount = new Map();
+const bump = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+export const stamp = (userId, businessId) => `${BOOT}.${bizCount.get(Number(businessId)) || 0}.${userCount.get(Number(userId)) || 0}`;
+
 function add(map, key, conn) {
   if (!map.has(key)) map.set(key, new Set());
   map.get(key).add(conn);
@@ -29,7 +37,8 @@ export function openStream(req, res, { userId, businessId }) {
   if (businessId) add(byBusiness, businessId, conn);
 
   // A tiny message every 25 seconds keeps the connection from being closed for being idle.
-  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  // The app also uses it to know the connection is still alive.
+  const ping = setInterval(() => res.write('event: ping\ndata: 1\n\n'), 20_000);
   req.on('close', () => {
     clearInterval(ping);
     remove(byUser, userId, conn);
@@ -47,10 +56,12 @@ function send(set, payload) {
 
 // type: 'shifts' (schedule changed) or 'biz' (team, roles, templates or settings changed)
 export function notifyBusiness(businessId, type, origin = null) {
+  bump(bizCount, Number(businessId));
   send(byBusiness.get(Number(businessId)), { type, origin });
 }
 
 // Tells one person their list of businesses changed (added to or removed from a team).
 export function notifyUser(userId, origin = null) {
+  if (userId) bump(userCount, Number(userId));
   if (userId) send(byUser.get(Number(userId)), { type: 'me', origin });
 }

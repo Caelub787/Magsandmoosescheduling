@@ -124,3 +124,65 @@ INSERT INTO posted_shifts (id, business_id, member_id, day, start_time, end_time
    WHERE NOT w.snapshot_ready
 ON CONFLICT (id, day) DO NOTHING;
 UPDATE weeks SET snapshot_ready = true WHERE NOT snapshot_ready;
+
+-- What each person would like: hours per week and anything else they want the manager to know.
+ALTER TABLE members ADD COLUMN IF NOT EXISTS pref_hours INTEGER;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS pref_notes TEXT NOT NULL DEFAULT '';
+-- Templates can say which days they run and how many people they need, for "Fill the week".
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS days INTEGER[] NOT NULL DEFAULT '{}';
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS staff INTEGER NOT NULL DEFAULT 1;
+
+-- Times someone can't work ('off') or would like to work ('prefer').
+-- Either repeats on some weekdays (days) or is a single date (on_date). No times = all day.
+CREATE TABLE IF NOT EXISTS availability (
+  id           SERIAL PRIMARY KEY,
+  business_id  INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id    INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL DEFAULT 'off',
+  days         INTEGER[] NOT NULL DEFAULT '{}',
+  on_date      DATE,
+  start_time   TEXT,
+  end_time     TEXT,
+  template_id  INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS availability_biz_idx ON availability(business_id);
+
+CREATE TABLE IF NOT EXISTS time_off (
+  id           SERIAL PRIMARY KEY,
+  business_id  INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id    INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  start_date   DATE NOT NULL,
+  end_date     DATE NOT NULL,
+  note         TEXT NOT NULL DEFAULT '',
+  status       TEXT NOT NULL DEFAULT 'pending',
+  decided_at   TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS time_off_biz_idx ON time_off(business_id, end_date);
+
+-- Shifts a manager wants someone to always have, like "Sam opens every Monday".
+CREATE TABLE IF NOT EXISTS regular_shifts (
+  id            SERIAL PRIMARY KEY,
+  business_id   INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  member_id     INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  template_id   INTEGER REFERENCES templates(id) ON DELETE SET NULL,
+  days          INTEGER[] NOT NULL DEFAULT '{}',
+  start_time    TEXT NOT NULL,
+  end_time      TEXT NOT NULL,
+  break_minutes INTEGER NOT NULL DEFAULT 0,
+  role_id       INTEGER REFERENCES roles(id) ON DELETE SET NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS regular_biz_idx ON regular_shifts(business_id);
+
+-- Reminder emails before shifts. Times on the schedule are local to the business, so we keep its time zone.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS timezone TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS reminder_hours INTEGER;
+CREATE TABLE IF NOT EXISTS reminders_sent (
+  shift_id    INTEGER NOT NULL,
+  day         DATE NOT NULL,
+  start_time  TEXT NOT NULL,
+  sent_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (shift_id, day, start_time)
+);

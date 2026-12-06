@@ -5,6 +5,7 @@ import {
 import { shiftDetails, shiftEditor } from './schedule.js';
 import { inviteSheet } from './team.js';
 import { templateEditor } from './templates.js';
+import { timeOffRequests } from './availability.js';
 
 const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
@@ -69,6 +70,26 @@ function calendarCard() {
       h('button.btn.sm', { type: 'button', onclick: () => copyText(url, 'Calendar link copied. Paste it into “Add calendar from URL”.') }, icon('copy'), 'Copy link')));
 }
 
+function availabilityCard() {
+  const biz = store.biz;
+  const today = todayKey();
+  const mine = biz.timeoff.filter((t) => t.member_id === biz.me.id && t.end_date >= today);
+  const pending = mine.filter((t) => t.status === 'pending').length;
+  const approved = mine.filter((t) => t.status === 'approved').length;
+  const rules = biz.availability.filter((r) => r.member_id === biz.me.id).length;
+  return h('a.card.link-card', { href: '/availability' },
+    h('div.row', { style: { gap: '14px' } },
+      h('div.ico-round', icon('clock')),
+      h('div.grow',
+        h('div.bold', 'Your availability'),
+        h('div.small.muted', [
+          rules ? `${rules} time${rules === 1 ? '' : 's'} set` : 'Tell your manager when you can work',
+          biz.me.pref_hours != null ? `${biz.me.pref_hours} hrs a week` : null,
+          pending ? `${pending} time off waiting` : approved ? `${approved} time off approved` : null,
+        ].filter(Boolean).join(' · '))),
+      h('span.muted', icon('right'))));
+}
+
 export async function homeView() {
   const biz = store.biz;
   const manager = isManager();
@@ -107,7 +128,7 @@ export async function homeView() {
             thisWeekMine.length ? h('div', thisWeekMine.map((x) => shiftLine(x)))
               : h('p.muted', 'You’re not on the schedule this week.')),
           later.length ? h('div.card', h('div.card-title', h('h3', 'Coming up')), h('div', later.map((x) => shiftLine(x)))) : null),
-        h('div.col.stagger', todayCard, calendarCard())));
+        h('div.col.stagger', todayCard, availabilityCard(), calendarCard())));
   }
 
   /* ---------- manager ---------- */
@@ -166,6 +187,7 @@ export async function homeView() {
         stat(Number(hours.toFixed(1)), 'Hours scheduled'),
         stat(`${scheduledPeople}/${biz.members.length}`, 'People working'),
         stat(pending, pending === 1 ? 'Invite pending' : 'Invites pending')),
+      timeOffRequests(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:refresh')); }),
       h('div.home-grid',
         h('div.col.stagger',
           todayCard,

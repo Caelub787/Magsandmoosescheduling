@@ -8,6 +8,7 @@ import { scheduleView } from './views/schedule.js';
 import { teamView } from './views/team.js';
 import { templatesView } from './views/templates.js';
 import { settingsView } from './views/settings.js';
+import { availabilityView } from './views/availability.js';
 
 const root = document.getElementById('app');
 
@@ -21,6 +22,7 @@ const ROUTES = [
   ['/setup', setupView, {}],
   ['/home', homeView, { shell: true }],
   ['/schedule', scheduleView, { shell: true }],
+  ['/availability', availabilityView, { shell: true }],
   ['/team', teamView, { shell: true }],
   ['/templates', templatesView, { shell: true, manager: true }],
   ['/settings', settingsView, { shell: true }],
@@ -44,10 +46,12 @@ function match(path) {
 let shell = null;
 let updateReady = false;
 
+// The 4th field marks links that only go in the sidebar (the phone tab bar only has room for 5).
 function navItems() {
   const items = [
     ['/home', 'home', 'Home'],
     ['/schedule', 'calendar', 'Schedule'],
+    ['/availability', 'clock', isManager() ? 'My availability' : 'Availability', isManager()],
     ['/team', 'users', 'Team'],
   ];
   if (isManager()) items.push(['/templates', 'layers', 'Templates']);
@@ -61,7 +65,7 @@ function buildShell() {
   const items = navItems();
   const pill = h('div.nav-pill');
   const sideLinks = items.map(([href, ic, label]) => h('a', { href, 'data-path': href }, icon(ic), label));
-  const tabLinks = items.map(([href, ic, label]) => h('a', { href, 'data-path': href }, icon(ic), label));
+  const tabLinks = items.filter((x) => !x[3]).map(([href, ic, label]) => h('a', { href, 'data-path': href }, icon(ic), label));
   const main = h('main.main', { id: 'main' });
 
   const installBtn = h('button.btn.soft.block', { type: 'button', onclick: runInstall }, icon('download'), 'Install the app');
@@ -247,19 +251,43 @@ function connectLive() {
   source?.close();
   sourceBiz = bid;
   source = new EventSource(`/api/live?b=${bid}`);
+  lastStamp = null;
+  checkStamp(); // note where things stand, so the backup check can tell when something changes
   let opened = false;
+  source.addEventListener('ping', beat);
   source.onopen = () => {
+    beat();
     // After a dropped connection, catch up on anything we missed.
     if (opened) onLive({ type: 'all' });
     opened = true;
   };
   source.onmessage = (e) => {
+    beat();
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
     if (msg.origin && msg.origin === CLIENT_ID) return; // our own change, already on screen
     onLive(msg);
   };
 }
+
+// Backup check every 20 seconds. Some networks and phones quietly cut the live connection,
+// so if we haven't heard from it lately, ask the server whether anything changed.
+let lastBeat = 0;
+let lastStamp = null;
+function beat() { lastBeat = Date.now(); }
+async function checkStamp() {
+  if (!store.user || document.hidden || !navigator.onLine) return;
+  try {
+    const bid = store.biz?.business.id || 0;
+    const { s } = await api(`/live/stamp?b=${bid}`);
+    const key = `${bid}:${s}`;
+    const healthy = source && source.readyState === 1 && Date.now() - lastBeat < 45_000;
+    if (lastStamp !== null && lastStamp.startsWith(`${bid}:`) && key !== lastStamp && !healthy) onLive({ type: 'all' });
+    lastStamp = key;
+    if (!healthy && source?.readyState !== 0) { source?.close(); source = null; connectLive(); }
+  } catch { /* offline or signed out: try again next time */ }
+}
+setInterval(checkStamp, 20_000);
 
 function onLive(msg) {
   pending.add(msg.type);
@@ -318,7 +346,8 @@ window.addEventListener('app:sheetclosed', () => {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (store.user && hiddenAt && Date.now() - hiddenAt > 5000) { connectLive(); onLive({ type: 'all' }); }
+  if (store.user && hiddenAt && Date.now() - hiddenAt > 5000) { connectLive(); onLive({ type: 'all' }); lastStamp = null; checkStamp(); }
+  swReg?.update().catch(() => {});
 });
 
 /* ---------- Global listeners ---------- */
@@ -353,12 +382,18 @@ window.addEventListener('offline', syncOnline);
 
 /* ---------- Start ---------- */
 
+let swReg = null;
 if ('serviceWorker' in navigator) {
   const hadController = Boolean(navigator.serviceWorker.controller);
-  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.register('/sw.js').then((r) => { swReg = r; }).catch(() => {});
+  // Installed apps can stay open for days, so look for a new version now and then.
+  setInterval(() => swReg?.update().catch(() => {}), 15 * 60_000);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // A new version was installed. Reload quietly at the next page change.
-    if (hadController) updateReady = true;
+    if (!hadController) return;
+    // A new version was installed. Switch to it right away unless someone is in the middle of something.
+    const typing = document.activeElement?.matches?.('input, textarea, select');
+    if (document.hidden || (!sheetOpen() && !typing)) location.reload();
+    else updateReady = true;
   });
 }
 

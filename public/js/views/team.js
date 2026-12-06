@@ -1,7 +1,8 @@
 import {
   h, icon, api, store, isManager, busy, errorBox, field, sheet, confirmDialog, toast, avatar, roleTag, roleById, cvar,
-  colorPicker, segmented, loadBusiness, copyText, empty, AUTO_COLORS,
+  colorPicker, segmented, loadBusiness, copyText, empty, AUTO_COLORS, todayKey,
 } from '../lib.js';
+import { timeOffRequests, personAvailability } from './availability.js';
 
 const accessLabel = (a) => (a === 'owner' ? 'Owner' : a === 'manager' ? 'Manager' : null);
 
@@ -22,6 +23,8 @@ export async function teamView({ refresh, onLive }) {
         manager ? h('div.sub.ellipsis', m.email) : role ? h('div.sub', role.name) : null),
       h('div.row', { style: { gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
         manager && !m.joined ? h('span.pill.sun', h('span.dot'), 'Invited') : null,
+        manager && m.pref_hours != null ? h('span.pill', `${m.pref_hours} hrs/wk`) : null,
+        manager && biz.timeoff.some((t) => t.member_id === m.id && t.status === 'pending' && t.end_date >= todayKey()) ? h('span.pill.coral', 'Time off ask') : null,
         badge ? h('span.pill.teal', badge) : null,
         manager ? roleTag(role) : null),
     ];
@@ -50,6 +53,7 @@ export async function teamView({ refresh, onLive }) {
       h('div', h('h1', 'Team'), h('p', `${biz.members.length} ${biz.members.length === 1 ? 'person' : 'people'}${pending ? ` · ${pending} still need to join` : ''}`)),
       h('button.btn.primary', { type: 'button', onclick: () => inviteSheet(reload) }, icon('mail'), 'Invite someone')),
     h('div.stack.loose',
+      timeOffRequests(reload),
       biz.members.length > 1 ? people : h('div.stack', people,
         h('div.card', empty({ pic: 'people', title: 'It’s just you so far', text: 'Invite your team by email. They’ll get a link to join and see their schedule.', action: h('button.btn.primary', { type: 'button', onclick: () => inviteSheet(reload) }, icon('mail'), 'Invite someone') }))),
       roles));
@@ -153,7 +157,8 @@ function memberEditor(m, onDone) {
       !isOwner && !isMe ? h('div.field', h('div.label', 'What can they do?'),
         segmented([['employee', 'Team member'], ['manager', 'Manager']], v.access, (a) => { v.access = a; }),
         h('div.hint', 'Managers can make, change and publish the schedule, and manage the team, roles and templates. Team members can only see the schedule.')) : null,
-      h('div.field', h('div.label', 'Their color'), colorPicker(v.color, (c) => { v.color = c; }))),
+      h('div.field', h('div.label', 'Their color'), colorPicker(v.color, (c) => { v.color = c; })),
+      h('div.sheet-section', h('h3', 'Availability'), personAvailability(m, onDone))),
     foot: [remove, cancel, save],
   });
   cancel.onclick = () => s.close();

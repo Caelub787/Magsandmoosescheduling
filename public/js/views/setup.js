@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, busy, errorBox, field, segmented, loadBusiness, go, AUTO_COLORS, fmtTime, toast, signOut,
+  h, icon, api, store, busy, errorBox, field, segmented, loadBusiness, go, AUTO_COLORS, fmtTime, toast, signOut, browserZone,
 } from '../lib.js';
 
 const ROLE_IDEAS = ['Cashier', 'Server', 'Cook', 'Barista', 'Front desk', 'Shift lead', 'Host', 'Stock', 'Cleaning', 'Manager'];
@@ -70,7 +70,7 @@ export async function setupView({ query, onLive }) {
         err.clear();
         busy(btn, async () => {
           try {
-            const body = { name: s.name, week_start: s.weekStart };
+            const body = { name: s.name, week_start: s.weekStart, timezone: browserZone() };
             if (s.bizId) {
               await api(`/b/${s.bizId}`, { method: 'PATCH', body });
             } else {

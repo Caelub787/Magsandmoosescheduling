@@ -1,3 +1,4 @@
+import { checkShift } from './rules.js';
 /* ---------- Tiny element builder ---------- */
 
 export function h(tag, props, ...kids) {
@@ -51,6 +52,11 @@ const ICONS = {
   send: '<path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5L21 3z"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  alert: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4"/><path d="M12 17.5v.01"/>',
+  wand: '<path d="m4 20 11-11"/><path d="m13 7 2-2 4 4-2 2"/><path d="M19 3v2M18 4h2M8 3v2M7 4h2M20 13v2M19 14h2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
+  ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M9 7V4h6v3"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m14 6 4 4"/>',
@@ -146,9 +152,25 @@ export function shiftColor(x) {
   return templateById(x.template_id)?.color || roleById(x.role_id)?.color || memberById(x.member_id)?.color || 'teal';
 }
 
+// Availability info for checking shifts (managers have everyone's, others only their own).
+export function availCtx(shifts = []) {
+  const b = store.biz;
+  return { availability: b?.availability || [], timeoff: b?.timeoff || [], templates: b?.templates || [], shifts };
+}
+export function shiftCheck(x, shifts = []) {
+  return checkShift(x, { ...availCtx(shifts), name: memberById(x.member_id)?.name || 'They' });
+}
+
+export const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } };
+
 export async function loadBusiness(id) {
   store.biz = await api(`/b/${id}`);
   localStorage.setItem('bizId', String(id));
+  // Older businesses don't know their time zone yet (needed for reminder emails). A manager's device fills it in.
+  const b = store.biz.business;
+  if (!b.timezone && isManager() && browserZone()) {
+    api(`/b/${id}`, { method: 'PATCH', body: { timezone: browserZone() } }).then((r) => { b.timezone = r.business.timezone; }).catch(() => {});
+  }
   return store.biz;
 }
 

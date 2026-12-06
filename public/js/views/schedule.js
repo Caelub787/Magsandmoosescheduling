@@ -1,9 +1,10 @@
 import {
   h, icon, api, store, isManager, roleById, memberById, templateById, toast, busy, errorBox, field, sheet, confirmDialog,
-  popMenu, avatar, roleTag, cvar, empty, toggle, segmented, shiftColor,
+  popMenu, avatar, roleTag, cvar, empty, toggle, segmented, shiftColor, shiftCheck, availCtx, dayToggles, loadBusiness,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, DAY_SHORT,
 } from '../lib.js';
 import { applyTemplateSheet } from './templates.js';
+import { dayNotes } from '../rules.js';
 
 const narrow = () => matchMedia('(max-width: 860px)').matches;
 
@@ -23,6 +24,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     dir: 0,
     bannerKind: null,
     loadNo: 0,
+    showAvail: localStorage.getItem('showAvail') !== '0',
   };
   s.day = today >= s.week && today < addDays(s.week, 7) ? today : s.week;
 
@@ -36,6 +38,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const data = await api(`/b/${biz.id}/shifts?from=${s.week}&to=${addDays(s.week, 6)}`);
     if (no !== s.loadNo) return;
     s.shifts = data.shifts;
+    s.posted = data.posted || [];
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
     s.seen = new Set();
     draw();
@@ -48,6 +51,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const data = await api(`/b/${biz.id}/shifts?from=${s.week}&to=${addDays(s.week, 6)}`);
     if (no !== s.loadNo) return;
     s.shifts = data.shifts;
+    s.posted = data.posted || [];
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
     s.dir = 0;
     draw();
@@ -131,16 +135,38 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     }
   }
 
+  /* ---------- availability hints ---------- */
+  function availNotes(memberId, day) {
+    if (!manager || !s.showAvail) return null;
+    const notes = dayNotes(memberId, day, availCtx());
+    if (!notes.length) return null;
+    return h('div.avail-notes', notes.map((n) => h(`div.avail.${n.kind}`, n.text)));
+  }
+
+  function hoursLine(m, mine, hrs) {
+    const want = manager ? m.pref_hours : null;
+    const base = mine.length ? fmtHours(hrs) : roleById(m.role_id)?.name || (m.joined ? 'No shifts' : 'Invited');
+    if (want == null) return h('div.hrs', base);
+    const cls = hrs > want + 0.01 ? 'over' : hrs >= want - 0.01 && want > 0 ? 'met' : '';
+    return h('div.hrs', h(`span.want${cls ? `.${cls}` : ''}`, { title: `Wants ${want} hours a week` }, `${Number(hrs.toFixed(1))} / ${want} hrs`));
+  }
+
   /* ---------- desktop week grid ---------- */
   function chip(x) {
     const role = roleById(x.role_id);
     const tpl = templateById(x.template_id);
     const color = shiftColor(x);
-    const content = [h('div.t', fmtRange(x)), role ? h('div.r.ellipsis', role.name) : tpl ? h('div.r.ellipsis', tpl.name) : null];
+    const check = manager ? shiftCheck(x, s.shifts) : { problems: [] };
+    const level = check.problems.some((p) => p.level === 'bad') ? 'bad' : check.problems.length ? 'warn' : '';
+    const content = [
+      h('div.t', fmtRange(x)), role ? h('div.r.ellipsis', role.name) : tpl ? h('div.r.ellipsis', tpl.name) : null,
+      level ? h('span.chip-flag', { 'aria-label': 'Problem with this shift' }, icon('alert')) : null,
+    ];
     const style = { '--c': cvar(color), ...(s.seen.has(x.id) ? { animation: 'none' } : {}) };
     return h('button.shift-chip', {
-      type: 'button', style, title: x.notes || '',
-      onclick: () => (manager ? shiftEditor({ shift: x, onSaved: saved }) : shiftDetails(x)),
+      type: 'button', style, class: level ? `flag-${level}` : '',
+      title: [...check.problems.map((p) => p.text), x.notes].filter(Boolean).join('\n'),
+      onclick: () => (manager ? shiftEditor({ shift: x, shifts: s.shifts, onSaved: saved }) : shiftDetails(x)),
     }, content);
   }
 
@@ -165,14 +191,15 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         h('td.person', h('div.row', avatar(m, 'sm'),
           h('div.grow', h('div.name.ellipsis', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : '',
             changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
-            h('div.hrs', mine.length ? fmtHours(hrs) : roleById(m.role_id)?.name || (m.joined ? 'No shifts' : 'Invited'))))),
+            hoursLine(m, mine, hrs)))),
         ds.map((d) => {
           const cell = byCell.get(`${m.id}|${d}`) || [];
           return h('td.cell', { class: [d === today ? 'today' : '', manager ? 'editable' : ''].join(' ') },
             cell.map(chip),
+            availNotes(m.id, d),
             manager ? h(`button.add${cell.length ? '.small' : ''}`, {
               type: 'button', 'aria-label': `Add a shift for ${m.name} on ${fmtDate(d)}`,
-              onclick: () => shiftEditor({ memberId: m.id, day: d, onSaved: saved }),
+              onclick: () => shiftEditor({ memberId: m.id, day: d, shifts: s.shifts, onSaved: saved }),
             }, icon('plus')) : null);
         }));
     });
@@ -209,8 +236,9 @@ export async function scheduleView({ query, onCleanup, onLive }) {
           h('div.bold', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : '',
             changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
           mine.length ? mine.map(chip) : h('div.off', 'Off'),
-          manager && mine.length ? h('button.link-btn.small', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => shiftEditor({ memberId: m.id, day: s.day, onSaved: saved }) }, '+ Add another') : null),
-        manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, onSaved: saved }) }, icon('plus')) : null);
+          availNotes(m.id, s.day),
+          manager && mine.length ? h('button.link-btn.small', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: saved }) }, '+ Add another') : null),
+        manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: saved }) }, icon('plus')) : null);
     };
 
     const listCard = h('div.card.flush.day-list',
@@ -266,36 +294,47 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   function publish() {
     const info = s.weekInfo;
     const update = Boolean(info);
-    const people = update ? Number(info.changes || 0) : new Set(s.shifts.map((x) => x.member_id)).size;
-    const who = `${people} ${people === 1 ? 'person' : 'people'}`;
-    const canEmail = store.biz.emailReady && people > 0;
-    const quietBtn = h(`button.btn${canEmail ? '' : '.primary'}`, { type: 'button' }, canEmail ? 'Don’t send emails' : 'Publish');
-    const emailBtn = canEmail ? h('button.btn.primary', { type: 'button' }, icon('send'), 'Publish and email') : null;
+    const changed = update ? (info.changed || []) : [...new Set(s.shifts.map((x) => x.member_id))];
+    // People who had nothing on the posted week before and now have shifts.
+    const hadShifts = new Set((s.posted || []).map((x) => x.member_id));
+    const newPeople = update ? changed.filter((id) => !hadShifts.has(id) && s.shifts.some((x) => x.member_id === id)) : changed;
+    const n = changed.length;
+    const who = `${n} ${n === 1 ? 'person' : 'people'}`;
+    // Emails start on for a first publish, or when someone new was added. Time changes for people
+    // who were already on the schedule start with emails off.
+    let send = !update || newPeople.length > 0;
+    const canEmail = store.biz.emailReady && n > 0;
+    const hint = h('div.small.muted');
+    const setHint = () => {
+      if (!update) hint.textContent = send ? `${who} will get their shifts by email.` : 'Nobody gets an email. They’ll still see it in the app.';
+      else if (send) hint.textContent = newPeople.length ? `On because ${newPeople.map((id) => memberById(id)?.name.split(' ')[0]).filter(Boolean).join(', ')} ${newPeople.length === 1 ? 'is' : 'are'} new on this week.` : `${who} whose shifts changed will get an email.`;
+      else hint.textContent = 'Off since only shifts for people already on the schedule changed. They’ll still see it in the app.';
+    };
+    setHint();
+    const go2 = h('button.btn.primary', { type: 'button' }, icon('send'), 'Publish');
     const cancel = h('button.btn.ghost', { type: 'button' }, 'Not yet');
     const sh = sheet({
       title: update ? 'Publish your changes?' : `Publish ${fmtWeek(s.week)}?`,
       body: h('div.stack',
         h('p', { style: { color: 'var(--ink-2)' } }, update
-          ? 'Your team will see the new version right away.'
+          ? `Your team will see the new version right away. ${n ? `${who} ${n === 1 ? 'has' : 'have'} changes.` : ''}`
           : 'Your team will be able to see this week right away.'),
-        canEmail ? h('p', { style: { color: 'var(--ink-2)' } }, update
-          ? `You can also email the ${who} whose shifts changed, or publish without emailing anyone.`
-          : `You can also email the ${who} on this week their shifts, or publish without emailing anyone.`) : null,
+        canEmail ? h('div.setting-row',
+          h('div', h('div.bold', update ? 'Email the people with changes' : 'Email everyone their shifts'), hint),
+          toggle(send, (x) => { send = x; setHint(); }, 'Send emails')) : null,
         !store.biz.emailReady ? h('p.form-note', 'Email isn’t set up on the server yet, so nobody will be emailed. The schedule still shows up in the app.') : null),
-      foot: [cancel, quietBtn, emailBtn],
+      foot: [cancel, go2],
     });
     cancel.onclick = () => sh.close();
-    const run = (send, btn) => busy(btn, async () => {
+    go2.onclick = () => busy(go2, async () => {
       try {
-        const res = await api(`/b/${biz.id}/weeks/${s.week}/publish`, { method: 'POST', body: { send } });
+        const res = await api(`/b/${biz.id}/weeks/${s.week}/publish`, { method: 'POST', body: { send: canEmail && send } });
         sh.close();
         await reload();
-        if (send && res.emailed) toast(`Published! ${res.emailed} email${res.emailed === 1 ? '' : 's'} sent.`);
+        if (canEmail && send && res.emailed) toast(`Published! ${res.emailed} email${res.emailed === 1 ? '' : 's'} sent.`);
         else toast('Published! Your team can see it now.');
       } catch (err) { toast(err.message, { error: true }); }
     });
-    quietBtn.onclick = () => run(false, quietBtn);
-    if (emailBtn) emailBtn.onclick = () => run(true, emailBtn);
   }
 
   async function discard() {
@@ -309,8 +348,9 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   function more(anchor) {
     const items = [
-      { icon: 'plus', label: 'Add a shift', onClick: () => shiftEditor({ day: s.day || s.week, onSaved: saved }) },
+      { icon: 'plus', label: 'Add a shift', onClick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: saved }) },
       { icon: 'layers', label: 'Use a template', onClick: () => applyTemplateSheet({ from: s.week, to: addDays(s.week, 6), onDone: reload }) },
+      { icon: 'wand', label: 'Fill the week', onClick: fillWeekSheet },
       { icon: 'copy', label: 'Copy last week', onClick: copyLastWeek },
       s.weekInfo && Number(s.weekInfo.changes) ? { icon: 'undo', label: 'Undo unpublished changes', onClick: discard } : null,
       s.weekInfo && !Number(s.weekInfo.changes) ? { icon: 'send', label: 'Email everyone again', onClick: () => resendAll() } : null,
@@ -355,7 +395,102 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     } catch (err) { toast(err.message, { error: true }); }
   }
 
+  /* ---------- fill the week ---------- */
+  function fillWeekSheet() {
+    const b = store.biz;
+    if (!b.templates.length) {
+      toast('Make some shift templates first. Fill the week uses them.', { error: true });
+      return;
+    }
+    const plan = b.templates.map((t) => ({ id: t.id, days: [...(t.days || [])], staff: t.staff || 1 }));
+    const people = new Set(b.members.filter((m) => m.access !== 'owner' && m.pref_hours !== 0).map((m) => m.id));
+    if (!people.size) b.members.forEach((m) => people.add(m.id));
+    let replace = false;
+    const err = errorBox();
+    const count = h('div.form-note');
+    const updateCount = () => {
+      const n = plan.reduce((a, p) => a + p.days.length * p.staff, 0);
+      count.textContent = n ? `That’s ${n} shift${n === 1 ? '' : 's'} to hand out to ${people.size} ${people.size === 1 ? 'person' : 'people'}.` : 'Pick the days each shift runs to get started.';
+    };
+
+    const rows = h('div.fill-plan', plan.map((p) => {
+      const t = b.templates.find((x) => x.id === p.id);
+      const num = h('span.num', String(p.staff));
+      const step = (d) => { p.staff = Math.min(20, Math.max(1, p.staff + d)); num.textContent = String(p.staff); updateCount(); };
+      return h('div.fill-row', { style: { '--c': cvar(t.color) } },
+        h('div.fill-name', h('div.bold.ellipsis', t.name), h('div.small.muted', fmtRange(t))),
+        dayToggles(p.days, (d) => { p.days = d; updateCount(); }, ws),
+        h('div.stepper', { title: 'People needed' },
+          h('button.btn.icon.sm.ghost', { type: 'button', 'aria-label': 'Fewer people', onclick: () => step(-1) }, '−'),
+          num,
+          h('button.btn.icon.sm.ghost', { type: 'button', 'aria-label': 'More people', onclick: () => step(1) }, '+')));
+    }));
+
+    const who = h('div.chip-row', b.members.map((m) => {
+      const btn = h('button.chip-choice', { type: 'button', class: people.has(m.id) ? 'on' : '' }, m.name.split(' ')[0]);
+      btn.onclick = () => { people.has(m.id) ? people.delete(m.id) : people.add(m.id); btn.classList.toggle('on', people.has(m.id)); updateCount(); };
+      return btn;
+    }));
+
+    const go2 = h('button.btn.primary', { type: 'button' }, icon('wand'), 'Fill the week');
+    const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
+    const sh = sheet({
+      title: `Fill ${fmtWeek(s.week)}`,
+      body: h('div.stack',
+        h('p', { style: { color: 'var(--ink-2)' } }, 'Pick which days each shift runs and how many people it needs. We’ll hand them out based on when people can work, the hours they asked for, and any regular shifts you set on the Team page. Nothing is published until you say so.'),
+        err,
+        h('div.field', h('div.row.between', h('div.label', 'Shifts'), h('div.label', 'People')), rows),
+        h('div.field', h('div.label', 'Who can get shifts'), who),
+        h('div.setting-row', h('div', h('div.bold', 'Start over'), h('div.small.muted', 'Off keeps the shifts already on this week and fills in around them.')),
+          toggle(false, (x) => { replace = x; }, 'Start over')),
+        count),
+      foot: [cancel, go2],
+    });
+    updateCount();
+    cancel.onclick = () => sh.close();
+    go2.onclick = () => busy(go2, async () => {
+      err.clear();
+      if (!people.size) { err.show('Pick at least one person.'); return; }
+      try {
+        const res = await api(`/b/${biz.id}/weeks/${s.week}/autofill`, {
+          method: 'POST', body: { templates: plan, member_ids: [...people], replace },
+        });
+        sh.close();
+        await loadBusiness(biz.id);
+        await reload();
+        fillResult(res);
+      } catch (ex) { err.show(ex.message); }
+    });
+  }
+
+  function fillResult(r) {
+    const lines = [];
+    if (r.flagged) lines.push(h('p', `${r.flagged} shift${r.flagged === 1 ? '' : 's'} had nobody free, so ${r.flagged === 1 ? 'it went' : 'they went'} to the best fit and ${r.flagged === 1 ? 'is' : 'are'} marked with a red flag. Tap ${r.flagged === 1 ? 'it' : 'them'} to change.`));
+    if (r.unfilled) lines.push(h('p', `${r.unfilled} shift${r.unfilled === 1 ? '' : 's'} couldn’t go to anyone because everyone was already working then.`));
+    if (r.regularSkipped) lines.push(h('p', `${r.regularSkipped} regular shift${r.regularSkipped === 1 ? ' was' : 's were'} skipped because the person can’t work that day.`));
+    const done = h('button.btn.primary', { type: 'button' }, 'Looks good');
+    const sh = sheet({
+      title: r.created ? `Added ${r.created} shift${r.created === 1 ? '' : 's'}` : 'Nothing to add',
+      body: h('div.stack', { style: { color: 'var(--ink-2)' } },
+        r.created ? h('p', 'Look it over, move anything you like, then publish when you’re ready.') : h('p', r.needed ? 'Everything was already filled in.' : 'None of your shifts are set to run this week. Pick some days for them and try again.'),
+        ...lines),
+      foot: [done],
+    });
+    done.onclick = () => sh.close();
+  }
+
   /* ---------- layout ---------- */
+  const availBtn = h('button.btn.sm', {
+    type: 'button', 'aria-pressed': String(s.showAvail), title: 'Show when people can and can’t work',
+    onclick: () => {
+      s.showAvail = !s.showAvail;
+      localStorage.setItem('showAvail', s.showAvail ? '1' : '0');
+      availBtn.setAttribute('aria-pressed', String(s.showAvail));
+      availBtn.classList.toggle('on', s.showAvail);
+      draw();
+    },
+  }, icon('eye'), h('span.hide-sm', 'Availability'));
+  availBtn.classList.toggle('on', s.showAvail);
   const todayBtn = h('button.btn.sm', { type: 'button', onclick: () => goToWeek(weekStartOf(today, ws)) }, 'Today');
   const nav = h('div.week-nav',
     h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Previous week', onclick: () => changeWeek(-1) }, icon('left')),
@@ -365,7 +500,9 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   const actions = manager
     ? h('div.sched-actions',
-      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, onSaved: saved }) }, icon('plus'), 'Add shift'),
+      availBtn,
+      h('button.btn.sm', { type: 'button', onclick: () => fillWeekSheet() }, icon('wand'), h('span.hide-sm', 'Fill the week')),
+      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: saved }) }, icon('plus'), 'Add shift'),
       h('button.btn.icon.sm', { type: 'button', 'aria-label': 'More options', onclick: (e) => more(e.currentTarget) }, icon('more')))
     : h('div.sched-actions', segmented([[false, 'Everyone'], [true, 'Just me']], s.onlyMe, (v) => {
       s.onlyMe = v;
@@ -405,7 +542,7 @@ export function shiftDetails(x) {
 
 /* ---------- Add / edit a shift ---------- */
 
-export function shiftEditor({ shift, memberId, day, onSaved }) {
+export function shiftEditor({ shift, memberId, day, shifts = [], onSaved }) {
   const biz = store.biz.business;
   const editing = Boolean(shift);
   const v = {
@@ -420,10 +557,11 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
   };
   const err = errorBox();
 
-  const who = h('select.select', { onchange: (e) => { v.member_id = Number(e.target.value) || null; } },
+  const who = h('select.select', { onchange: (e) => { v.member_id = Number(e.target.value) || null; check(); } },
     v.member_id ? null : h('option', { value: '', selected: true, disabled: true }, 'Pick a person'),
     store.biz.members.map((m) => h('option', { value: m.id, selected: m.id === v.member_id }, m.name)));
-  const date = h('input.input', { type: 'date', value: v.day, required: true, onchange: (e) => { v.day = e.target.value; } });
+  const date = h('input.input', { type: 'date', value: v.day, required: true, onchange: (e) => { v.day = e.target.value; check(); } });
+  const warnBox = h('div');
   const start = h('input.input', { type: 'time', value: v.start_time, step: 300 });
   const end = h('input.input', { type: 'time', value: v.end_time, step: 300 });
   const brk = h('select.select', [0, 15, 30, 45, 60, 90].map((n) => h('option', { value: n, selected: n === v.break_minutes }, n ? `${n} minutes` : 'No break')));
@@ -433,6 +571,7 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
   const notes = h('textarea.textarea', { placeholder: 'Anything they should know? (optional)', maxlength: 300 });
   notes.value = v.notes;
   const total = h('div.pill.teal');
+  let save = null;
 
   const updateTotal = () => {
     v.start_time = start.value || v.start_time;
@@ -440,7 +579,31 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
     v.break_minutes = Number(brk.value);
     total.replaceChildren(icon('clock'), fmtHours(shiftHours(v)));
     total.querySelector('svg').style.cssText = 'width:14px;height:14px';
+    check();
   };
+
+  // Warn (gently) when this shift clashes with someone's availability, and note it next to each name.
+  let level = '';
+  function check() {
+    if (!save) return;
+    const base = { id: shift?.id, day: date.value || v.day, start_time: start.value || v.start_time, end_time: end.value || v.end_time, template_id: v.template_id };
+    for (const o of who.options) {
+      const m = memberById(Number(o.value));
+      if (!m) continue;
+      const c = shiftCheck({ ...base, member_id: m.id }, shifts);
+      const note = c.problems.some((p) => p.level === 'bad') ? ' · can’t work then' : c.problems.length ? ' · asked for time off' : c.likes ? ' · likes this shift' : '';
+      o.textContent = m.name + note;
+    }
+    const id = Number(who.value);
+    const c = id ? shiftCheck({ ...base, member_id: id }, shifts) : { problems: [] };
+    level = c.problems.some((p) => p.level === 'bad') ? 'bad' : c.problems.length ? 'warn' : '';
+    warnBox.replaceChildren(...(c.problems.length ? [h(`div.warn-box.${level}`, icon('alert'),
+      h('div.grow', c.problems.map((p) => h('div', p.text)),
+        h('div.small', { style: { opacity: '.8', marginTop: '4px' } }, 'You can still add it. It’ll be marked on the schedule so you can fix it later.')))] : []));
+    save.textContent = level === 'bad' ? (editing ? 'Save anyway' : 'Add anyway') : (editing ? 'Save' : 'Add shift');
+    save.classList.toggle('coral', level === 'bad');
+    save.classList.toggle('primary', level !== 'bad');
+  }
   start.oninput = updateTotal;
   end.oninput = updateTotal;
   brk.onchange = updateTotal;
@@ -472,7 +635,7 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
     drawTpl();
   }
 
-  const save = h('button.btn.primary', { type: 'button' }, editing ? 'Save' : 'Add shift');
+  save = h('button.btn.primary', { type: 'button' }, editing ? 'Save' : 'Add shift');
   const del = editing ? h('button.btn.danger.left', { type: 'button' }, icon('trash'), 'Delete') : null;
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
 
@@ -483,11 +646,13 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
       tplPick ? h('div.field', h('div.label', 'Start from a template'), tplPick) : null,
       h('div.grid-2.collapse', field('Who', who), field('Day', date)),
       h('div.grid-2', field('Starts', start), field('Ends', end)),
+      warnBox,
       h('div.grid-2', field('Break', brk), field('Role', role)),
       field('Notes', notes),
       h('div.row.between', h('span.small.muted', v.end_time <= v.start_time ? 'Ends the next day' : ''), total)),
     foot: [del, cancel, save],
   });
+  check();
 
   cancel.onclick = () => s.close();
   save.onclick = () => busy(save, async () => {
@@ -499,7 +664,7 @@ export function shiftEditor({ shift, memberId, day, onSaved }) {
         ? await api(`/b/${biz.id}/shifts/${shift.id}`, { method: 'PATCH', body })
         : await api(`/b/${biz.id}/shifts`, { method: 'POST', body });
       s.close();
-      toast(editing ? 'Shift updated' : 'Shift added');
+      toast(level === 'bad' ? `${editing ? 'Saved' : 'Added'}. It’s marked so you can sort it out later.` : editing ? 'Shift updated' : 'Shift added');
       onSaved?.({ action: editing ? 'update' : 'add', shift: res.shift });
     } catch (ex) { err.show(ex.message); }
   });

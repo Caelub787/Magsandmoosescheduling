@@ -5,7 +5,8 @@ import {
 } from './auth.js';
 import { sendEmail, messages, fmtDay, emailProvider } from './email.js';
 import { APP_NAME, appUrl } from './config.js';
-import { openStream, notifyBusiness, notifyUser } from './live.js';
+import { openStream, notifyBusiness, notifyUser, stamp } from './live.js';
+import { fillWeek } from './autofill.js';
 
 export const api = express.Router();
 
@@ -50,6 +51,15 @@ function weekStartOf(d, ws) {
 function checkDate(d, label = 'date') {
   if (!DATE.test(d || '') || Number.isNaN(Date.parse(d))) throw bad(`Please pick a valid ${label}.`);
   return d;
+}
+
+// A list of weekdays (0 = Sunday ... 6 = Saturday), cleaned up.
+const weekdays = (v) => (Array.isArray(v) ? [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort() : []);
+const AVAIL_COLS = 'id, member_id, kind, days, on_date, start_time, end_time, template_id';
+
+function validZone(tz) {
+  if (typeof tz !== 'string' || tz.length > 64) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
 }
 
 function requireUser(req) {
@@ -241,6 +251,13 @@ api.get('/live', async (req, res) => {
   openStream(req, res, { userId: user.id, businessId: member ? bid : null });
 });
 
+// Backup for when the live connection is blocked or dropped: a tiny "has anything changed?" check.
+api.get('/live/stamp', (req, res) => {
+  const user = requireUser(req);
+  res.set('cache-control', 'no-store');
+  res.json({ s: stamp(user.id, req.query.b) });
+});
+
 /* ---------- businesses ---------- */
 
 api.post('/businesses', async (req, res) => {
@@ -249,7 +266,8 @@ api.post('/businesses', async (req, res) => {
   if (!name) throw bad('Give your business a name.');
   const ws = req.body.week_start === 1 ? 1 : 0;
   const biz = await tx(async (t) => {
-    const b = await t.one('INSERT INTO businesses (name, week_start) VALUES ($1, $2) RETURNING *', [name, ws]);
+    const tz = validZone(req.body.timezone) ? req.body.timezone : null;
+    const b = await t.one('INSERT INTO businesses (name, week_start, timezone) VALUES ($1, $2, $3) RETURNING *', [name, ws, tz]);
     await t.q(
       `INSERT INTO members (business_id, user_id, email, name, access, color, cal_token, joined_at)
        VALUES ($1, $2, $3, $4, 'owner', 'teal', $5, now())`,
@@ -275,7 +293,7 @@ api.param('bid', async (req, res, next, bid) => {
       res.on('finish', () => {
         if (res.statusCode >= 400) return;
         const p = req.path;
-        const type = /\/(shifts|weeks)\b|\/apply$/.test(p) ? 'shifts' : 'biz';
+        const type = /\/autofill$/.test(p) ? 'biz' : /\/(shifts|weeks)\b|\/apply$/.test(p) ? 'shifts' : 'biz';
         notifyBusiness(id, type, origin);
       });
     }
@@ -291,6 +309,8 @@ function publicMember(m, manager, req) {
     joined: Boolean(m.user_id),
   };
   if (!manager) return base;
+  base.pref_hours = m.pref_hours;
+  base.pref_notes = m.pref_notes;
   return {
     ...base,
     email: m.email,
@@ -302,11 +322,18 @@ function publicMember(m, manager, req) {
 
 api.get('/b/:bid', async (req, res) => {
   const manager = ['owner', 'manager'].includes(req.member.access);
-  const [roles, templates, members] = await Promise.all([
+  // Managers see everyone's availability, time off and regular shifts. Everyone else sees only their own.
+  const only = manager ? '' : 'AND member_id = $2';
+  const args = manager ? [req.biz.id] : [req.biz.id, req.member.id];
+  const [roles, templates, members, availability, timeoff, regular] = await Promise.all([
     q('SELECT id, name, color FROM roles WHERE business_id = $1 ORDER BY created_at, id', [req.biz.id]),
     q('SELECT * FROM templates WHERE business_id = $1 ORDER BY start_time, name', [req.biz.id]),
     q(`SELECT * FROM members WHERE business_id = $1
         ORDER BY CASE access WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END, lower(name)`, [req.biz.id]),
+    q(`SELECT ${AVAIL_COLS} FROM availability WHERE business_id = $1 ${only} ORDER BY on_date NULLS FIRST, start_time NULLS FIRST, id`, args),
+    q(`SELECT id, member_id, start_date, end_date, note, status, created_at FROM time_off
+        WHERE business_id = $1 ${only} AND end_date >= current_date - 45 ORDER BY start_date`, args),
+    q(`SELECT * FROM regular_shifts WHERE business_id = $1 ${only} ORDER BY start_time, id`, args),
   ]);
   res.json({
     business: req.biz,
@@ -317,6 +344,9 @@ api.get('/b/:bid', async (req, res) => {
     roles,
     templates,
     members: members.map((m) => publicMember(m, manager, req)),
+    availability,
+    timeoff,
+    regular,
     emailReady: Boolean(emailProvider()),
   });
 });
@@ -326,7 +356,14 @@ api.patch('/b/:bid', async (req, res) => {
   const name = req.body.name !== undefined ? str(req.body.name, 80) : req.biz.name;
   if (!name) throw bad('Your business needs a name.');
   const ws = req.body.week_start === undefined ? req.biz.week_start : (req.body.week_start === 1 ? 1 : 0);
-  const business = await one('UPDATE businesses SET name = $1, week_start = $2 WHERE id = $3 RETURNING *', [name, ws, req.biz.id]);
+  let reminder = req.biz.reminder_hours;
+  if (req.body.reminder_hours !== undefined) reminder = [12, 24].includes(Number(req.body.reminder_hours)) ? Number(req.body.reminder_hours) : null;
+  let tz = req.biz.timezone;
+  if (req.body.timezone !== undefined) tz = validZone(req.body.timezone) ? req.body.timezone : tz;
+  const business = await one(
+    'UPDATE businesses SET name = $1, week_start = $2, reminder_hours = $3, timezone = $4 WHERE id = $5 RETURNING *',
+    [name, ws, reminder, tz, req.biz.id]
+  );
   res.json({ business });
 });
 
@@ -388,15 +425,16 @@ async function templateInput(req) {
   if (!TIME.test(req.body.start_time || '') || !TIME.test(req.body.end_time || '')) throw bad('Please set a start and end time.');
   if (req.body.start_time === req.body.end_time) throw bad('Start and end time can’t be the same.');
   const brk = Math.min(Math.max(Number.parseInt(req.body.break_minutes, 10) || 0, 0), 480);
-  return [name, req.body.start_time, req.body.end_time, brk, await checkRole(req.biz.id, intOrNull(req.body.role_id)), color(req.body.color), str(req.body.notes, 300)];
+  const staff = Math.min(Math.max(Number.parseInt(req.body.staff, 10) || 1, 1), 50);
+  return [name, req.body.start_time, req.body.end_time, brk, await checkRole(req.biz.id, intOrNull(req.body.role_id)), color(req.body.color), str(req.body.notes, 300), weekdays(req.body.days), staff];
 }
 
 api.post('/b/:bid/templates', async (req, res) => {
   requireManager(req);
   const v = await templateInput(req);
   const template = await one(
-    `INSERT INTO templates (business_id, name, start_time, end_time, break_minutes, role_id, color, notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    `INSERT INTO templates (business_id, name, start_time, end_time, break_minutes, role_id, color, notes, days, staff)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
     [req.biz.id, ...v]
   );
   res.json({ template });
@@ -406,8 +444,9 @@ api.patch('/b/:bid/templates/:id', async (req, res) => {
   requireManager(req);
   const v = await templateInput(req);
   const template = await one(
-    `UPDATE templates SET name = $1, start_time = $2, end_time = $3, break_minutes = $4, role_id = $5, color = $6, notes = $7
-      WHERE id = $8 AND business_id = $9 RETURNING *`,
+    `UPDATE templates SET name = $1, start_time = $2, end_time = $3, break_minutes = $4, role_id = $5, color = $6, notes = $7,
+            days = $8, staff = $9
+      WHERE id = $10 AND business_id = $11 RETURNING *`,
     [...v, req.params.id, req.biz.id]
   );
   if (!template) throw new HttpError(404, 'Template not found.');
@@ -633,6 +672,175 @@ api.delete('/b/:bid/shifts/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ---------- availability, preferences and time off ---------- */
+
+// People manage their own; managers can manage anyone's.
+async function targetMember(req, memberId) {
+  const id = memberId === undefined || memberId === null ? req.member.id : Number(memberId);
+  if (id !== req.member.id) requireManager(req);
+  const m = await one('SELECT * FROM members WHERE id = $1 AND business_id = $2', [id, req.biz.id]);
+  if (!m) throw new HttpError(404, 'Person not found.');
+  return m;
+}
+
+api.patch('/b/:bid/prefs', async (req, res) => {
+  const m = await targetMember(req, req.body.member_id);
+  let hours = m.pref_hours;
+  if (req.body.pref_hours !== undefined) {
+    hours = req.body.pref_hours === null || req.body.pref_hours === '' ? null : Number.parseInt(req.body.pref_hours, 10);
+    if (hours !== null && (!Number.isFinite(hours) || hours < 0 || hours > 100)) throw bad('Hours a week should be between 0 and 100.');
+  }
+  const notes = req.body.pref_notes !== undefined ? str(req.body.pref_notes, 1000) : m.pref_notes;
+  await q('UPDATE members SET pref_hours = $1, pref_notes = $2 WHERE id = $3', [hours, notes, m.id]);
+  res.json({ ok: true, pref_hours: hours, pref_notes: notes });
+});
+
+async function availabilityInput(req) {
+  const kind = req.body.kind === 'prefer' ? 'prefer' : 'off';
+  const days = weekdays(req.body.days);
+  const onDate = req.body.on_date ? checkDate(req.body.on_date) : null;
+  if (!onDate && !days.length) throw bad('Pick at least one day.');
+  let start = null;
+  let end = null;
+  let tplId = intOrNull(req.body.template_id);
+  if (tplId) {
+    const tpl = await one('SELECT * FROM templates WHERE id = $1 AND business_id = $2', [tplId, req.biz.id]);
+    if (!tpl) throw bad('That shift template no longer exists.');
+    start = tpl.start_time;
+    end = tpl.end_time;
+  } else {
+    tplId = null;
+    if (req.body.start_time || req.body.end_time) {
+      if (!TIME.test(req.body.start_time || '') || !TIME.test(req.body.end_time || '')) throw bad('Please set a start and end time.');
+      if (req.body.start_time === req.body.end_time) throw bad('Start and end time can’t be the same.');
+      start = req.body.start_time;
+      end = req.body.end_time;
+    }
+  }
+  return { kind, days: onDate ? [] : days, onDate, start, end, tplId };
+}
+
+api.post('/b/:bid/availability', async (req, res) => {
+  const m = await targetMember(req, req.body.member_id);
+  const v = await availabilityInput(req);
+  const row = await one(
+    `INSERT INTO availability (business_id, member_id, kind, days, on_date, start_time, end_time, template_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${AVAIL_COLS}`,
+    [req.biz.id, m.id, v.kind, v.days, v.onDate, v.start, v.end, v.tplId]
+  );
+  res.json({ availability: row });
+});
+
+api.patch('/b/:bid/availability/:id', async (req, res) => {
+  const old = await one('SELECT * FROM availability WHERE id = $1 AND business_id = $2', [req.params.id, req.biz.id]);
+  if (!old) throw new HttpError(404, 'That was already removed.');
+  await targetMember(req, old.member_id);
+  const v = await availabilityInput(req);
+  const row = await one(
+    `UPDATE availability SET kind = $1, days = $2, on_date = $3, start_time = $4, end_time = $5, template_id = $6
+      WHERE id = $7 RETURNING ${AVAIL_COLS}`,
+    [v.kind, v.days, v.onDate, v.start, v.end, v.tplId, old.id]
+  );
+  res.json({ availability: row });
+});
+
+api.delete('/b/:bid/availability/:id', async (req, res) => {
+  const old = await one('SELECT * FROM availability WHERE id = $1 AND business_id = $2', [req.params.id, req.biz.id]);
+  if (old) {
+    await targetMember(req, old.member_id);
+    await q('DELETE FROM availability WHERE id = $1', [old.id]);
+  }
+  res.json({ ok: true });
+});
+
+api.post('/b/:bid/timeoff', async (req, res) => {
+  const m = await targetMember(req, req.body.member_id);
+  const start = checkDate(req.body.start_date, 'first day');
+  const end = req.body.end_date ? checkDate(req.body.end_date, 'last day') : start;
+  if (end < start) throw bad('The last day needs to be on or after the first day.');
+  if ((Date.parse(end) - Date.parse(start)) / 86400_000 > 92) throw bad('Please ask for 3 months or less at a time.');
+  // A manager adding time off for someone is approving it at the same time.
+  const status = m.id !== req.member.id ? 'approved' : 'pending';
+  const row = await one(
+    `INSERT INTO time_off (business_id, member_id, start_date, end_date, note, status, decided_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, member_id, start_date, end_date, note, status, created_at`,
+    [req.biz.id, m.id, start, end, str(req.body.note, 300), status, status === 'approved' ? new Date() : null]
+  );
+  if (status === 'pending') {
+    // Let the managers know there's a request waiting.
+    const managers = await q(
+      `SELECT m.* FROM members m JOIN users u ON u.id = m.user_id
+        WHERE m.business_id = $1 AND m.access IN ('owner', 'manager') AND m.id <> $2 AND u.email_notifications`,
+      [req.biz.id, m.id]
+    );
+    const msg = messages.timeOffAsked({ business: req.biz.name, name: m.name, start, end, note: row.note, url: `${appUrl(req)}/team` });
+    await Promise.all(managers.map((x) => sendEmail({ to: x.email, toName: x.name, ...msg })));
+  }
+  res.json({ timeoff: row });
+});
+
+api.delete('/b/:bid/timeoff/:id', async (req, res) => {
+  const old = await one('SELECT * FROM time_off WHERE id = $1 AND business_id = $2', [req.params.id, req.biz.id]);
+  if (old) {
+    await targetMember(req, old.member_id);
+    await q('DELETE FROM time_off WHERE id = $1', [old.id]);
+  }
+  res.json({ ok: true });
+});
+
+api.post('/b/:bid/timeoff/:id/decide', async (req, res) => {
+  requireManager(req);
+  const status = req.body.status === 'approved' ? 'approved' : req.body.status === 'denied' ? 'denied' : null;
+  if (!status) throw bad('Pick approve or decline.');
+  const row = await one(
+    `UPDATE time_off SET status = $1, decided_at = now() WHERE id = $2 AND business_id = $3
+     RETURNING id, member_id, start_date, end_date, note, status, created_at`,
+    [status, req.params.id, req.biz.id]
+  );
+  if (!row) throw new HttpError(404, 'That request was removed.');
+  const m = await one(
+    'SELECT m.*, u.email_notifications FROM members m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = $1',
+    [row.member_id]
+  );
+  if (m && m.email_notifications !== false) {
+    await sendEmail({
+      to: m.email, toName: m.name,
+      ...messages.timeOffAnswer({ business: req.biz.name, name: m.name, start: row.start_date, end: row.end_date, approved: status === 'approved', url: `${appUrl(req)}/availability` }),
+    });
+  }
+  res.json({ timeoff: row });
+});
+
+/* ---------- regular shifts (always give this person this shift) ---------- */
+
+api.post('/b/:bid/regular', async (req, res) => {
+  requireManager(req);
+  const m = await one('SELECT id FROM members WHERE id = $1 AND business_id = $2', [req.body.member_id, req.biz.id]);
+  if (!m) throw bad('Pick who this is for.');
+  const days = weekdays(req.body.days);
+  if (!days.length) throw bad('Pick at least one day.');
+  const tplId = intOrNull(req.body.template_id);
+  const tpl = tplId ? await one('SELECT * FROM templates WHERE id = $1 AND business_id = $2', [tplId, req.biz.id]) : null;
+  const start = tpl ? tpl.start_time : req.body.start_time;
+  const end = tpl ? tpl.end_time : req.body.end_time;
+  if (!TIME.test(start || '') || !TIME.test(end || '')) throw bad('Pick a template or set a start and end time.');
+  if (start === end) throw bad('Start and end time can’t be the same.');
+  const brk = tpl ? tpl.break_minutes : Math.min(Math.max(Number.parseInt(req.body.break_minutes, 10) || 0, 0), 480);
+  const roleId = tpl ? tpl.role_id : await checkRole(req.biz.id, intOrNull(req.body.role_id));
+  const row = await one(
+    `INSERT INTO regular_shifts (business_id, member_id, template_id, days, start_time, end_time, break_minutes, role_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+    [req.biz.id, m.id, tpl?.id || null, days, start, end, brk, roleId]
+  );
+  res.json({ regular: row });
+});
+
+api.delete('/b/:bid/regular/:id', async (req, res) => {
+  requireManager(req);
+  await q('DELETE FROM regular_shifts WHERE id = $1 AND business_id = $2', [req.params.id, req.biz.id]);
+  res.json({ ok: true });
+});
+
 /* ---------- weeks ---------- */
 
 api.post('/b/:bid/weeks/:start/copy', async (req, res) => {
@@ -732,6 +940,25 @@ api.post('/b/:bid/weeks/:start/publish', async (req, res) => {
     await Promise.all(Array.from({ length: 6 }, worker));
   }
   res.json({ ok: true, emailed, skipped, people: targetIds.size, emailReady: Boolean(emailProvider()) });
+});
+
+// Hand out this week's template shifts to the team, based on availability and hours wanted.
+api.post('/b/:bid/weeks/:start/autofill', async (req, res) => {
+  requireManager(req);
+  const start = checkDate(req.params.start);
+  if (weekStartOf(start, req.biz.week_start) !== start) throw bad('That date isn’t the start of a week.');
+  const memberIds = Array.isArray(req.body.member_ids) ? req.body.member_ids.map(Number) : null;
+  const result = await tx(async (t) => {
+    // Save any changes to which days each template runs and how many people it needs.
+    if (Array.isArray(req.body.templates)) {
+      for (const x of req.body.templates) {
+        const staff = Math.min(Math.max(Number.parseInt(x.staff, 10) || 1, 1), 50);
+        await t.q('UPDATE templates SET days = $1, staff = $2 WHERE id = $3 AND business_id = $4', [weekdays(x.days), staff, x.id, req.biz.id]);
+      }
+    }
+    return fillWeek(t, req.biz.id, start, { replace: req.body.replace === true, memberIds });
+  });
+  res.json(result);
 });
 
 // Throw away edits made since the last publish, putting the working copy back to what the team sees.
