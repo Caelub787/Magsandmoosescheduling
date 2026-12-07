@@ -8,6 +8,24 @@ import { dayNotes, openSlots } from '../rules.js';
 
 const narrow = () => matchMedia('(max-width: 860px)').matches;
 
+// Undo history per business. Kept while the app is open, so leaving the page and coming back keeps it.
+const HISTORY = new Map();
+const SNAP_KEYS = ['id', 'member_id', 'day', 'start_time', 'end_time', 'break_minutes', 'role_id', 'template_id', 'notes'];
+function snapOf(week, data) {
+  const to = addDays(week, 6);
+  return {
+    from: week, to,
+    shifts: (data.shifts || []).filter((x) => x.id > 0 && x.day >= week && x.day <= to)
+      .map((x) => Object.fromEntries(SNAP_KEYS.map((k) => [k, x[k] ?? null]))),
+    skips: (data.skips || []).filter((k) => k.day >= week && k.day <= to).map((k) => ({ template_id: k.template_id, day: k.day, count: Number(k.count) })),
+  };
+}
+const snapKey = (p) => JSON.stringify([
+  [...p.shifts].sort((a, b) => a.id - b.id),
+  [...p.skips].sort((a, b) => (a.day + a.template_id).localeCompare(b.day + b.template_id)),
+]);
+const sameSnap = (a, b) => snapKey(a) === snapKey(b);
+
 export async function scheduleView({ query, onCleanup, onLive }) {
   const biz = store.biz.business;
   const manager = isManager();
@@ -40,6 +58,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     s.shifts = data.shifts;
     s.posted = data.posted || [];
     s.skips = data.skips || [];
+    s.base = snapOf(s.week, data); // the last state the server confirmed, for undo
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
   };
   // Quietly fetch the weeks on either side, so the arrows feel instant.
@@ -150,6 +169,110 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     return list;
   }
 
+  /* ---------- undo and redo ---------- */
+  // Each step remembers how the week looked before and after, so it can be put back either way.
+  if (!HISTORY.has(biz.id)) HISTORY.set(biz.id, { past: [], future: [], busy: false });
+  const hist = HISTORY.get(biz.id);
+
+  // Something changed in the shift editor (add, edit or delete).
+  function edited(change) {
+    const before = s.base;
+    saved(change);
+    const label = change?.action === 'delete' ? 'deleting a shift' : change?.action === 'add' ? 'adding a shift' : 'changing a shift';
+    finish(label, before, change?.shift);
+  }
+
+  async function tracked(label, fn) {
+    const before = s.base;
+    const result = await fn();
+    await finish(label, before);
+    return result;
+  }
+
+  // Save a step once the server has the new version.
+  async function finish(label, before, moved) {
+    if (!before) return;
+    try {
+      const week = before.from;
+      const parts = [{ before, after: snapOf(week, await fetchWeek(week)) }];
+      // A shift moved into another week changes that week too.
+      if (moved && (moved.day < week || moved.day > before.to)) {
+        const w2 = weekStartOf(moved.day, ws);
+        const after2 = snapOf(w2, await fetchWeek(w2));
+        parts.push({ before: { ...after2, shifts: after2.shifts.filter((x) => x.id !== moved.id) }, after: after2 });
+      }
+      if (parts.every((x) => sameSnap(x.before, x.after))) return;
+      hist.past.push({ label, week, parts });
+      if (hist.past.length > 60) hist.past.shift();
+      hist.future = [];
+      drawHist();
+    } catch { /* if this fails the step just isn't saved for undo */ }
+  }
+
+  async function travel(dir) {
+    const from = dir < 0 ? hist.past : hist.future;
+    const to = dir < 0 ? hist.future : hist.past;
+    if (hist.busy || !from.length) return;
+    const step = from.pop();
+    hist.busy = true;
+    drawHist();
+    const parts = step.parts.map((x) => (dir < 0 ? x.before : x.after));
+    // Show it right away when it's the week on screen.
+    const here = parts.find((x) => x.from === s.week);
+    if (here) {
+      s.seen = new Set(s.shifts.map((x) => x.id));
+      s.shifts = here.shifts.map((x) => ({ ...x }));
+      s.skips = here.skips.map((x) => ({ ...x }));
+      s.dir = 0;
+      draw();
+    }
+    try {
+      await api(`/b/${biz.id}/shifts/restore`, { method: 'POST', body: { parts } });
+      to.push(step);
+      cache.clear();
+      if (step.week !== s.week) await goToWeek(step.week);
+      else await reload();
+      toast(`${dir < 0 ? 'Undid' : 'Redid'} ${step.label}`);
+    } catch (err) {
+      from.push(step);
+      toast(err.message, { error: true });
+      cache.clear();
+      reload().catch(() => {});
+    } finally {
+      hist.busy = false;
+      drawHist();
+    }
+  }
+
+  const undoBtn = h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Undo', onclick: () => travel(-1) }, icon('undo'));
+  const redoBtn = h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Redo', onclick: () => travel(1) }, icon('redo'));
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  function drawHist() {
+    const u = hist.past.at(-1);
+    const r = hist.future.at(-1);
+    undoBtn.disabled = !u || hist.busy;
+    redoBtn.disabled = !r || hist.busy;
+    undoBtn.title = u ? `Undo ${u.label} (${mac ? '⌘Z' : 'Ctrl+Z'})` : 'Nothing to undo';
+    redoBtn.title = r ? `Redo ${r.label} (${mac ? '⇧⌘Z' : 'Ctrl+Y'})` : 'Nothing to redo';
+  }
+  drawHist();
+
+  if (manager) {
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const isUndo = k === 'z' && !e.shiftKey;
+      const isRedo = k === 'y' || (k === 'z' && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+      // Leave typing alone, and don't change things behind an open window.
+      if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('.backdrop')) return;
+      e.preventDefault();
+      travel(isUndo ? -1 : 1);
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  }
+
   /* ---------- status banner ---------- */
   const changedSet = () => new Set(s.weekInfo?.changed || []);
 
@@ -164,20 +287,23 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     s.bannerKind = kind;
     banner.replaceChildren();
     banner.classList.toggle('quiet', same);
+    // Every version of the banner is exactly the same size, so nothing below it ever moves.
+    const text = (bold, short, rest) => h('div.grow.banner-text', h('b.full', bold), h('b.short', short), h('span.detail', ` ${rest}`));
     if (!info) {
       banner.append(h('div.status-banner.draft', icon('eyeoff'),
-        h('div.grow', h('b', 'Draft. '), count ? 'Your team can’t see this week yet.' : 'Add some shifts, then publish when you’re ready.'),
-        count ? h('button.btn.sm.primary', { type: 'button', onclick: () => publish() }, icon('send'), 'Publish') : null));
+        text('Draft.', 'Draft', count ? 'Your team can’t see this week yet.' : 'Add some shifts, then publish when you’re ready.'),
+        h('div.banner-actions',
+          count ? h('button.btn.sm.primary', { type: 'button', onclick: () => publish() }, icon('send'), 'Publish') : null)));
     } else if (n > 0) {
       banner.append(h('div.status-banner.changes', icon('bell'),
-        h('div.grow', h('b', 'Changes not published. '),
-          `Your team still sees the old version for ${n} ${n === 1 ? 'person' : 'people'}.`),
-        h('div.row', { style: { gap: '8px' } },
-          h('button.btn.sm.ghost', { type: 'button', onclick: discard }, 'Undo changes'),
+        text('Changes not published.', 'Not published', `Your team still sees the old version for ${n} ${n === 1 ? 'person' : 'people'}.`),
+        h('div.banner-actions',
+          h('button.btn.sm.ghost', { type: 'button', onclick: discard, title: 'Go back to what your team sees now' }, 'Discard'),
           h('button.btn.sm.coral', { type: 'button', onclick: () => publish() }, icon('send'), 'Publish'))));
     } else {
       banner.append(h('div.status-banner.live', icon('eye'),
-        h('div.grow', h('b', 'Published. '), 'Your team can see this week.')));
+        text('Published.', 'Published', 'Your team can see this week.'),
+        h('div.banner-actions')));
     }
   }
 
@@ -212,7 +338,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const el = h('button.shift-chip', {
       type: 'button', style, class: [level ? `flag-${level}` : '', x.id < 0 ? 'saving' : ''].join(' '),
       title: [...check.problems.map((p) => p.text), x.notes].filter(Boolean).join('\n'),
-      onclick: () => (manager ? shiftEditor({ shift: x, shifts: s.shifts, onSaved: saved }) : shiftDetails(x)),
+      onclick: () => (manager ? shiftEditor({ shift: x, shifts: s.shifts, onSaved: edited }) : shiftDetails(x)),
     }, content);
     if (manager && x.id > 0) dnd.source(el, { kind: 'shift', shift: x });
     return el;
@@ -237,7 +363,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   function tplPill(t, day) {
     const el = h('button.tpl-pill', {
       type: 'button', style: { '--c': cvar(t.color) }, title: `${t.name}, ${fmtRange(t)}`,
-      onclick: () => (day ? assignSheet(t, day, false) : shiftEditor({ template: t, day: s.day || s.week, shifts: s.shifts, onSaved: saved })),
+      onclick: () => (day ? assignSheet(t, day, false) : shiftEditor({ template: t, day: s.day || s.week, shifts: s.shifts, onSaved: edited })),
     }, h('span.sw'), t.name);
     dnd.source(el, { kind: 'tpl', tpl: t });
     return el;
@@ -275,7 +401,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
             availNotes(m.id, d),
             manager ? h(`button.add${cell.length ? '.small' : ''}`, {
               type: 'button', 'aria-label': `Add a shift for ${m.name} on ${fmtDate(d)}`,
-              onclick: () => shiftEditor({ memberId: m.id, day: d, shifts: s.shifts, onSaved: saved }),
+              onclick: () => shiftEditor({ memberId: m.id, day: d, shifts: s.shifts, onSaved: edited }),
             }, icon('plus')) : null);
         }));
     });
@@ -363,8 +489,8 @@ export async function scheduleView({ query, onCleanup, onLive }) {
             changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
           mine.length ? mine.map(chip) : h('div.off', 'Off'),
           availNotes(m.id, s.day),
-          manager && mine.length ? h('button.link-btn.small', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: saved }) }, '+ Add another') : null),
-        manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: saved }) }, icon('plus')) : null);
+          manager && mine.length ? h('button.link-btn.small', { type: 'button', style: { alignSelf: 'flex-start' }, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: edited }) }, '+ Add another') : null),
+        manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: edited }) }, icon('plus')) : null);
     };
 
     let openBox = null;
@@ -467,22 +593,22 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   }
 
   async function discard() {
-    if (!await confirmDialog({ title: 'Undo your changes?', text: 'This week goes back to exactly what your team sees now. Nobody gets an email.', ok: 'Undo changes' })) return;
+    if (!await confirmDialog({ title: 'Discard your changes?', text: 'This week goes back to exactly what your team sees now. Nobody gets an email. You can still bring them back with Redo.', ok: 'Discard changes' })) return;
     try {
-      await api(`/b/${biz.id}/weeks/${s.week}/discard`, { method: 'POST', body: {} });
+      await tracked('discarding changes', () => api(`/b/${biz.id}/weeks/${s.week}/discard`, { method: 'POST', body: {} }));
       await reload();
-      toast('Changes undone.');
+      toast('Changes discarded.');
     } catch (err) { toast(err.message, { error: true }); }
   }
 
   function more(anchor) {
     const items = [
-      { icon: 'plus', label: 'Add a shift', onClick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: saved }) },
-      { icon: 'layers', label: 'Use a template', onClick: () => applyTemplateSheet({ from: s.week, to: addDays(s.week, 6), onDone: reload }) },
+      { icon: 'plus', label: 'Add a shift', onClick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: edited }) },
+      { icon: 'layers', label: 'Use a template', onClick: () => { const before = s.base; applyTemplateSheet({ from: s.week, to: addDays(s.week, 6), onDone: async () => { await reload(); await finish('using a template', before); } }); } },
       { icon: 'wand', label: 'Fill the week', onClick: fillWeekSheet },
       { icon: 'copy', label: 'Copy last week', onClick: copyLastWeek },
       s.skips.length ? { icon: 'refresh', label: 'Bring back removed open shifts', onClick: unskip } : null,
-      s.weekInfo && Number(s.weekInfo.changes) ? { icon: 'undo', label: 'Undo unpublished changes', onClick: discard } : null,
+      s.weekInfo && Number(s.weekInfo.changes) ? { icon: 'undo', label: 'Discard unpublished changes', onClick: discard } : null,
       s.weekInfo && !Number(s.weekInfo.changes) ? { icon: 'send', label: 'Email everyone again', onClick: () => resendAll() } : null,
       s.weekInfo ? { icon: 'eyeoff', label: 'Unpublish this week', onClick: unpublish } : null,
       s.shifts.length ? { icon: 'trash', label: 'Clear this week', danger: true, onClick: clearWeek } : null,
@@ -501,7 +627,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   async function copyLastWeek() {
     try {
-      const res = await api(`/b/${biz.id}/weeks/${s.week}/copy`, { method: 'POST', body: {} });
+      const res = await tracked('copying last week', () => api(`/b/${biz.id}/weeks/${s.week}/copy`, { method: 'POST', body: {} }));
       await reload();
       toast(res.created ? `Copied ${res.created} shift${res.created === 1 ? '' : 's'} from last week.` : 'Nothing new to copy. Those days are already filled in.');
     } catch (err) { toast(err.message, { error: true }); }
@@ -510,7 +636,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   async function clearWeek() {
     if (!await confirmDialog({ title: 'Clear this week?', text: `All ${s.shifts.length} shifts for ${fmtWeek(s.week)} will be removed.`, ok: 'Clear week', danger: true })) return;
     try {
-      await api(`/b/${biz.id}/weeks/${s.week}/clear`, { method: 'POST', body: {} });
+      await tracked('clearing the week', () => api(`/b/${biz.id}/weeks/${s.week}/clear`, { method: 'POST', body: {} }));
       await reload();
       toast('Week cleared.');
     } catch (err) { toast(err.message, { error: true }); }
@@ -586,9 +712,9 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       err.clear();
       if (!people.size) { err.show('Pick at least one person.'); return; }
       try {
-        const res = await api(`/b/${biz.id}/weeks/${s.week}/autofill`, {
+        const res = await tracked('filling the week', () => api(`/b/${biz.id}/weeks/${s.week}/autofill`, {
           method: 'POST', body: { templates: plan, member_ids: [...people], replace, fill_anyway: fillAnyway },
-        });
+        }));
         sh.close();
         await loadBusiness(biz.id);
         await reload();
@@ -633,6 +759,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   // Show it right away, then save. If saving fails, put things back.
   async function placeShift(next, { moving } = {}) {
+    const before = s.base;
     const temp = { ...next, id: moving ? next.id : -Date.now() };
     s.shifts = [...s.shifts.filter((x) => x.id !== temp.id), temp];
     s.seen.delete(temp.id);
@@ -644,6 +771,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         : await api(`/b/${biz.id}/shifts`, { method: 'POST', body: next });
       s.shifts = s.shifts.filter((x) => x.id !== temp.id);
       saved({ action: moving ? 'update' : 'add', shift: res.shift });
+      finish(moving ? 'moving a shift' : 'giving out a shift', before);
       return true;
     } catch (err) {
       toast(err.message, { error: true });
@@ -656,6 +784,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   async function onDrop(p, target) {
     if (target.drop === 'open') {
       const x = p.shift;
+      const before = s.base;
       s.shifts = s.shifts.filter((y) => y.id !== x.id);
       draw();
       try {
@@ -663,6 +792,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         const nm = memberById(x.member_id)?.name.split(' ')[0];
         toast(nm ? `${nm}’s shift is open again` : 'That shift is open again');
         saved({ action: 'delete', id: x.id });
+        finish('opening a shift', before);
       } catch (err) { toast(err.message, { error: true }); reload().catch(() => {}); }
       return;
     }
@@ -729,7 +859,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     if (skip) {
       skip.onclick = () => busy(skip, async () => {
         try {
-          await api(`/b/${biz.id}/weeks/${s.week}/skip`, { method: 'POST', body: { template_id: t.id, day } });
+          await tracked('removing an open shift', () => api(`/b/${biz.id}/weeks/${s.week}/skip`, { method: 'POST', body: { template_id: t.id, day } }));
           sh.close();
           s.skips = [...s.skips, { template_id: t.id, day, count: 1 }];
           s.dir = 0;
@@ -743,7 +873,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   async function unskip() {
     try {
-      await api(`/b/${biz.id}/weeks/${s.week}/unskip`, { method: 'POST', body: {} });
+      await tracked('bringing back open shifts', () => api(`/b/${biz.id}/weeks/${s.week}/unskip`, { method: 'POST', body: {} }));
       cache.clear();
       await reload();
       toast('Open shifts are back.');
@@ -760,8 +890,9 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   const actions = manager
     ? h('div.sched-actions',
-      h('button.btn.sm', { type: 'button', onclick: () => fillWeekSheet() }, icon('wand'), h('span.hide-sm', 'Fill the week')),
-      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: saved }) }, icon('plus'), h('span.lbl', 'Add shift')),
+      h('div.undo-redo', undoBtn, redoBtn),
+      h('button.btn.sm.fill-btn', { type: 'button', onclick: () => fillWeekSheet() }, icon('wand'), h('span.hide-sm', 'Fill the week')),
+      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: edited }) }, icon('plus'), h('span.lbl', 'Add shift')),
       h('button.btn.icon.sm', { type: 'button', 'aria-label': 'More options', onclick: (e) => more(e.currentTarget) }, icon('more')))
     : h('div.sched-actions', segmented([[false, 'Everyone'], [true, 'Just me']], s.onlyMe, (v) => {
       s.onlyMe = v;

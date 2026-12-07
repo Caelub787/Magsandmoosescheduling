@@ -1008,3 +1008,25 @@ body.dragging { -webkit-user-select: none; user-select: none; }
   .status-banner > .row .btn { flex: none; }
   .home-head-biz { display: none; }
 }
+
+/* ============ Status banner: one fixed size, always ============ */
+.status-banner { height: 58px; flex-wrap: nowrap !important; padding-top: 0; padding-bottom: 0; }
+.status-banner .banner-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status-banner .banner-text .short { display: none; }
+.banner-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+.status-banner .btn { width: auto !important; flex: none !important; }
+
+/* Undo and redo */
+.undo-redo { display: flex; gap: 4px; }
+.undo-redo .btn:disabled { opacity: .35; cursor: default; box-shadow: none; }
+
+@media (max-width: 860px) {
+  .status-banner { height: 50px; }
+  .status-banner .banner-text .full, .status-banner .banner-text .detail { display: none; }
+  .status-banner .banner-text .short { display: inline; }
+  .status-banner .btn.sm { padding: 0 12px; min-height: 34px; }
+  .sched-actions .fill-btn { display: none; } /* Fill the week is in the ••• menu */
+  .week-nav .btn.icon, .sched-actions .btn.icon { width: 34px; min-height: 34px; height: 34px; }
+  .undo-redo { gap: 2px; }
+  .sched-actions { gap: 4px; }
+}

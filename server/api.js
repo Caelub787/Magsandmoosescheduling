@@ -907,6 +907,65 @@ api.post('/b/:bid/weeks/:start/copy', async (req, res) => {
   res.json({ created });
 });
 
+// Undo and redo: put a stretch of days back exactly the way it was (shifts and removed open shifts).
+api.post('/b/:bid/shifts/restore', async (req, res) => {
+  requireManager(req);
+  const parts = Array.isArray(req.body.parts) ? req.body.parts.slice(0, 4) : [];
+  if (!parts.length) throw bad('Nothing to restore.');
+  const [members, roles, templates] = await Promise.all([
+    q('SELECT id FROM members WHERE business_id = $1', [req.biz.id]),
+    q('SELECT id FROM roles WHERE business_id = $1', [req.biz.id]),
+    q('SELECT id FROM templates WHERE business_id = $1', [req.biz.id]),
+  ]);
+  const okMember = new Set(members.map((r) => r.id));
+  const okRole = new Set(roles.map((r) => r.id));
+  const okTpl = new Set(templates.map((r) => r.id));
+  const clean = parts.map((p) => {
+    const from = checkDate(p.from, 'start date');
+    const to = checkDate(p.to, 'end date');
+    if (to < from || (Date.parse(to) - Date.parse(from)) / 86400_000 > 6) throw bad('That date range is too long.');
+    const shifts = (Array.isArray(p.shifts) ? p.shifts : []).slice(0, 1500).filter((x) => (
+      okMember.has(Number(x.member_id)) && DATE.test(x.day || '') && x.day >= from && x.day <= to
+      && TIME.test(x.start_time || '') && TIME.test(x.end_time || '') && x.start_time !== x.end_time
+    )).map((x) => ({
+      id: Number.isInteger(x.id) && x.id > 0 ? x.id : null,
+      member_id: Number(x.member_id), day: x.day, start_time: x.start_time, end_time: x.end_time,
+      break_minutes: Math.min(Math.max(Number.parseInt(x.break_minutes, 10) || 0, 0), 480),
+      role_id: okRole.has(Number(x.role_id)) ? Number(x.role_id) : null,
+      template_id: okTpl.has(Number(x.template_id)) ? Number(x.template_id) : null,
+      notes: str(x.notes, 300),
+    }));
+    const skips = (Array.isArray(p.skips) ? p.skips : []).filter((k) => okTpl.has(Number(k.template_id)) && DATE.test(k.day || '') && k.day >= from && k.day <= to)
+      .map((k) => ({ template_id: Number(k.template_id), day: k.day, count: Math.min(Math.max(Number.parseInt(k.count, 10) || 1, 1), 50) }));
+    return { from, to, shifts, skips };
+  });
+
+  await tx(async (t) => {
+    for (const p of clean) {
+      await t.q('DELETE FROM shifts WHERE business_id = $1 AND day BETWEEN $2 AND $3', [req.biz.id, p.from, p.to]);
+      await t.q('DELETE FROM open_skips WHERE business_id = $1 AND day BETWEEN $2 AND $3', [req.biz.id, p.from, p.to]);
+    }
+    for (const p of clean) {
+      for (const x of p.shifts) {
+        const vals = [req.biz.id, x.member_id, x.day, x.start_time, x.end_time, x.break_minutes, x.role_id, x.template_id, x.notes];
+        // Keep the shift's old id when it's free, so nothing on screen jumps around.
+        const kept = x.id ? await t.q(
+          `INSERT INTO shifts (id, business_id, member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes)
+           VALUES ($10, $1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING RETURNING id`, [...vals, x.id]) : [];
+        if (!kept.length) {
+          await t.q(`INSERT INTO shifts (business_id, member_id, day, start_time, end_time, break_minutes, role_id, template_id, notes)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, vals);
+        }
+      }
+      for (const k of p.skips) {
+        await t.q(`INSERT INTO open_skips (business_id, template_id, day, count) VALUES ($1, $2, $3, $4)
+          ON CONFLICT (template_id, day) DO UPDATE SET count = EXCLUDED.count`, [req.biz.id, k.template_id, k.day, k.count]);
+      }
+    }
+  });
+  res.json({ ok: true });
+});
+
 api.post('/b/:bid/weeks/:start/clear', async (req, res) => {
   requireManager(req);
   const start = checkDate(req.params.start);
