@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, busy, errorBox, field, segmented, loadBusiness, go, AUTO_COLORS, fmtTime, toast, signOut, browserZone,
+  h, icon, api, store, busy, errorBox, field, segmented, loadBusiness, go, AUTO_COLORS, fmtTime, toast, signOut, browserZone, morph,
 } from '../lib.js';
 
 const ROLE_IDEAS = ['Cashier', 'Server', 'Cook', 'Barista', 'Front desk', 'Shift lead', 'Host', 'Stock', 'Cleaning', 'Manager'];
@@ -12,14 +12,20 @@ const TEMPLATE_IDEAS = [
   { name: 'Afternoon', start_time: '12:00', end_time: '17:00', break_minutes: 0, color: 'leaf' },
 ];
 
-export async function setupView({ query, onLive }) {
+export async function setupView({ query, onLive, refresh }) {
   const creatingAnother = query.get('new') === '1';
+  const waiting = !store.user.can_create;
   // If a manager adds this person while they wait here, take them straight to their schedule.
-  onLive(() => { if (!creatingAnother && store.businesses.length) go('/home'); });
+  // If the site admin approves them, swap the waiting screen for setup.
+  onLive(() => {
+    if (!creatingAnother && store.businesses.length) go('/home');
+    else if (waiting && store.user.can_create) refresh();
+  });
   if (store.businesses.length && !creatingAnother) {
     go('/home', { replace: true });
     return h('div');
   }
+  if (waiting) return waitingView(creatingAnother);
 
   const s = {
     step: 0,
@@ -51,7 +57,7 @@ export async function setupView({ query, onLive }) {
     const steps = [stepBusiness, stepRoles, stepTemplates, stepInvite, stepDone];
     const content = steps[s.step]();
     content.classList.add(s.dir === 'fwd' ? 'step-fwd' : 'step-back');
-    card.replaceChildren(content);
+    morph(card, () => card.replaceChildren(content));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   const next = () => { s.step++; s.dir = 'fwd'; draw(); };
@@ -262,4 +268,29 @@ export async function setupView({ query, onLive }) {
 
   draw();
   return view;
+}
+
+/* ---------- Not approved yet ---------- */
+
+function waitingView(fromApp) {
+  return h('div.wizard',
+    h('div.wizard-top',
+      h('a.brand', { href: fromApp ? '/home' : '#', onclick: (e) => { if (!fromApp) e.preventDefault(); } },
+        h('img', { src: '/icons/icon.svg', alt: '' }), store.config.appName)),
+    h('div.wizard-card',
+      h('div.step-fwd',
+        h('h1', `Thanks for signing up, ${store.user.name.split(' ')[0]}!`),
+        h('p.sub', 'Right now, setting up a new business needs approval first.'),
+        h('div.stack',
+          h('div.card', { style: { background: 'var(--teal-50)', border: '0', boxShadow: 'none' } },
+            h('div.bold', 'Joining your work’s schedule?'),
+            h('p.small', { style: { color: 'var(--ink-2)', marginTop: '4px' } },
+              `Ask your manager to add ${store.user.email} on their Team page, or use the link in your invite email. You’ll be taken to the schedule as soon as they do.`)),
+          h('div.card', { style: { background: 'var(--sun-50)', border: '0', boxShadow: 'none' } },
+            h('div.bold', 'Want to set up your own business?'),
+            h('p.small', { style: { color: 'var(--ink-2)', marginTop: '4px' } },
+              `Once you’re approved you’ll get an email, and this page will open business setup on its own.`))),
+        h('div.wizard-actions',
+          fromApp ? h('a.btn.ghost', { href: '/home' }, 'Back') : h('button.btn.ghost', { type: 'button', onclick: signOut }, 'Sign out'),
+          h('span')))));
 }

@@ -4,7 +4,7 @@ import {
   hashPassword, verifyPassword, startSession, endSession, loadUser, rateLimit, randomToken, sha256,
 } from './auth.js';
 import { sendEmail, messages, fmtDay, emailProvider } from './email.js';
-import { APP_NAME, appUrl } from './config.js';
+import { APP_NAME, appUrl, isAdminEmail } from './config.js';
 import { openStream, notifyBusiness, notifyUser, stamp } from './live.js';
 import { fillWeek } from './autofill.js';
 
@@ -81,6 +81,26 @@ async function linkPendingInvites(user) {
   for (const j of joined) notifyBusiness(j.business_id, 'biz');
 }
 
+// Who may set up a new business: the site admin, anyone already running one, or someone the admin approved.
+async function canCreateBusiness(user) {
+  if (!user) return false;
+  if (isAdminEmail(user.email)) return true;
+  const row = await one(
+    `SELECT EXISTS (SELECT 1 FROM approved_emails WHERE email = lower($1))
+         OR EXISTS (SELECT 1 FROM members WHERE user_id = $2 AND access = 'owner') AS ok`,
+    [user.email, user.id]
+  );
+  return row.ok;
+}
+
+// The signed in person, plus what they're allowed to do, and their businesses.
+async function account(user) {
+  return {
+    user: { id: user.id, email: user.email, name: user.name, email_notifications: user.email_notifications, admin: isAdminEmail(user.email), can_create: await canCreateBusiness(user) },
+    businesses: await memberships(user.id),
+  };
+}
+
 async function memberships(userId) {
   return q(
     `SELECT m.id AS member_id, m.access, b.id, b.name
@@ -120,7 +140,7 @@ api.post('/auth/signup', authLimit, async (req, res) => {
   );
   await linkPendingInvites(user);
   await startSession(req, res, user.id);
-  res.json({ user, businesses: await memberships(user.id) });
+  res.json(await account(user));
 });
 
 api.post('/auth/login', authLimit, async (req, res) => {
@@ -132,7 +152,7 @@ api.post('/auth/login', authLimit, async (req, res) => {
   const user = { id: row.id, email: row.email, name: row.name, email_notifications: row.email_notifications };
   await linkPendingInvites(user);
   await startSession(req, res, user.id);
-  res.json({ user, businesses: await memberships(user.id) });
+  res.json(await account(user));
 });
 
 api.post('/auth/logout', async (req, res) => {
@@ -172,7 +192,7 @@ api.post('/auth/reset', authLimit, async (req, res) => {
 
 api.get('/me', async (req, res) => {
   if (!req.user) return res.json({ user: null, businesses: [] });
-  res.json({ user: req.user, businesses: await memberships(req.user.id) });
+  res.json(await account(req.user));
 });
 
 api.patch('/me', async (req, res) => {
@@ -185,7 +205,7 @@ api.patch('/me', async (req, res) => {
     [name, notify, user.id]
   );
   if (req.body.name !== undefined) await q('UPDATE members SET name = $1 WHERE user_id = $2', [name, user.id]);
-  res.json({ user: updated });
+  res.json({ user: (await account(updated)).user });
 });
 
 api.post('/me/password', async (req, res) => {
@@ -262,6 +282,9 @@ api.get('/live/stamp', (req, res) => {
 
 api.post('/businesses', async (req, res) => {
   const user = requireUser(req);
+  if (!(await canCreateBusiness(user))) {
+    throw new HttpError(403, 'Setting up a business needs approval first. If you were invited to a team, use the link in your invite email.');
+  }
   const name = str(req.body.name, 80);
   if (!name) throw bad('Give your business a name.');
   const ws = req.body.week_start === 1 ? 1 : 0;
@@ -991,6 +1014,70 @@ api.post('/b/:bid/weeks/:start/unpublish', async (req, res) => {
     await t.q('DELETE FROM weeks WHERE business_id = $1 AND week_start = $2', [req.biz.id, start]);
     await t.q('DELETE FROM posted_shifts WHERE business_id = $1 AND day >= $2 AND day < $3', [req.biz.id, start, addDays(start, 7)]);
   });
+  res.json({ ok: true });
+});
+
+/* ---------- site admin ---------- */
+
+function requireAdmin(req) {
+  const user = requireUser(req);
+  if (!isAdminEmail(user.email)) throw new HttpError(404, 'Not found');
+  return user;
+}
+
+api.get('/admin', async (req, res) => {
+  requireAdmin(req);
+  const [approved, businesses] = await Promise.all([
+    q(`SELECT a.email, a.name, a.added_at, u.id IS NOT NULL AS signed_up,
+              (SELECT string_agg(b.name, ', ') FROM members m JOIN businesses b ON b.id = m.business_id
+                WHERE m.user_id = u.id AND m.access = 'owner') AS business
+         FROM approved_emails a LEFT JOIN users u ON u.email = a.email
+        ORDER BY a.added_at DESC`),
+    q(`SELECT b.id, b.name, b.created_at, o.name AS owner, o.email AS owner_email,
+              (SELECT count(*)::int FROM members m WHERE m.business_id = b.id) AS people
+         FROM businesses b LEFT JOIN members o ON o.business_id = b.id AND o.access = 'owner'
+        ORDER BY b.created_at DESC`),
+  ]);
+  res.json({ approved, businesses, emailReady: Boolean(emailProvider()) });
+});
+
+async function sendApproval(req, row) {
+  const hasAccount = await one('SELECT 1 FROM users WHERE email = $1', [row.email]);
+  const base = appUrl(req);
+  const url = hasAccount ? `${base}/setup` : `${base}/signup?email=${encodeURIComponent(row.email)}`;
+  return sendEmail({ to: row.email, toName: row.name || undefined, ...messages.approved({ name: row.name, url, hasAccount: Boolean(hasAccount) }) });
+}
+
+api.post('/admin/approvals', async (req, res) => {
+  requireAdmin(req);
+  const mail = email(req.body.email);
+  if (!isEmail(mail)) throw bad("That email doesn't look quite right.");
+  const row = await one(
+    `INSERT INTO approved_emails (email, name) VALUES ($1, $2)
+     ON CONFLICT (email) DO UPDATE SET name = COALESCE(NULLIF(EXCLUDED.name, ''), approved_emails.name) RETURNING *`,
+    [mail, str(req.body.name, 80)]
+  );
+  const sent = await sendApproval(req, row);
+  // If they already have an account and are waiting on the setup page, let it update right away.
+  const u = await one('SELECT id FROM users WHERE email = $1', [mail]);
+  if (u) notifyUser(u.id);
+  res.json({ ok: true, emailed: sent.sent });
+});
+
+api.post('/admin/approvals/resend', async (req, res) => {
+  requireAdmin(req);
+  const row = await one('SELECT * FROM approved_emails WHERE email = $1', [email(req.body.email)]);
+  if (!row) throw new HttpError(404, 'That email isn’t on the list anymore.');
+  const sent = await sendApproval(req, row);
+  res.json({ ok: true, emailed: sent.sent });
+});
+
+api.post('/admin/approvals/remove', async (req, res) => {
+  requireAdmin(req);
+  const mail = email(req.body.email);
+  await q('DELETE FROM approved_emails WHERE email = $1', [mail]);
+  const u = await one('SELECT id FROM users WHERE email = $1', [mail]);
+  if (u) notifyUser(u.id);
   res.json({ ok: true });
 });
 

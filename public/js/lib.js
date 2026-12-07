@@ -34,6 +34,18 @@ function append(el, kids) {
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 
+// Change what's inside an element and let its height glide to the new size instead of jumping.
+export function morph(el, change) {
+  const from = el.offsetHeight;
+  change();
+  const to = el.offsetHeight;
+  if ((!from && !to) || Math.abs(from - to) < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.getAnimations?.().forEach((a) => { if (a.id === 'morph') a.cancel(); });
+  const a = el.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${to}px`, overflow: 'hidden' }],
+    { duration: 320, easing: 'cubic-bezier(.22, 1, .36, 1)' });
+  a.id = 'morph';
+}
+
 /* ---------- Icons ---------- */
 
 const ICONS = {
@@ -57,6 +69,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   heart: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
   ban: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  shield: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3z"/><path d="m9 12 2 2 4-4"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M9 7V4h6v3"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m14 6 4 4"/>',

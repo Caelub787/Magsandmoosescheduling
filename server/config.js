@@ -7,3 +7,9 @@ export function appUrl(req) {
   if (!req) return `http://localhost:${process.env.PORT || 3000}`;
   return `${req.protocol}://${req.get('host')}`;
 }
+
+// The site admin(s): set ADMIN_EMAIL in Render (several can be separated by commas).
+// Kept out of the code on purpose, so it isn't visible in the repository.
+export const ADMIN_EMAILS = (process.env.ADMIN_EMAIL || process.env.ADMIN_EMAILS || '')
+  .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+export const isAdminEmail = (email) => ADMIN_EMAILS.includes(String(email || '').toLowerCase());

@@ -1,6 +1,6 @@
 import {
   h, icon, api, store, busy, errorBox, field, sheet, confirmDialog, toast, segmented, dayToggles, cvar, loadBusiness,
-  fmtRange, fmtDate, todayKey, DAY_LONG, memberById,
+  fmtRange, fmtDate, todayKey, DAY_LONG, memberById, morph,
 } from '../lib.js';
 import { time12, whenText, dateLabel } from '../rules.js';
 
@@ -143,7 +143,7 @@ export function availabilityEditor({ rule, kind = 'off', memberId, onSaved }) {
   const daysBox = dayToggles(v.days, (d) => { v.days = d; }, biz.business.week_start);
   const dateIn = h('input.input', { type: 'date', value: v.on_date, onchange: (e) => { v.on_date = e.target.value; } });
   const whenBox = h('div');
-  const drawWhen = () => whenBox.replaceChildren(v.repeat === 'weekly' ? daysBox : dateIn);
+  const drawWhen = () => morph(whenBox, () => whenBox.replaceChildren(v.repeat === 'weekly' ? daysBox : dateIn));
   drawWhen();
 
   const startIn = h('input.input', { type: 'time', value: v.start, step: 300 });
@@ -155,10 +155,10 @@ export function availabilityEditor({ rule, kind = 'off', memberId, onSaved }) {
   }, h('div.n', t.name), h('div.t', fmtRange(t)))));
   drawTpl();
   const timeBox = h('div');
-  const drawTime = () => timeBox.replaceChildren(
+  const drawTime = () => morph(timeBox, () => timeBox.replaceChildren(
     v.mode === 'hours' ? h('div.grid-2', field('From', startIn), field('Until', endIn))
       : v.mode === 'shift' ? tplPick
-        : h('p.small.muted', v.kind === 'off' ? 'The whole day.' : 'Any time that day.'));
+        : h('p.small.muted', v.kind === 'off' ? 'The whole day.' : 'Any time that day.')));
   drawTime();
 
   const timeModes = [['all', 'All day'], ['hours', 'Certain hours']];

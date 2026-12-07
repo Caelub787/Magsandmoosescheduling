@@ -184,6 +184,21 @@ export const messages = {
     };
   },
 
+  approved({ name, url, hasAccount }) {
+    const hi = name ? `Hi ${esc(name.split(' ')[0])}, you're approved!` : "You're approved!";
+    return {
+      subject: `You're approved to set up your business on ${APP_NAME}`,
+      html: layout({
+        preheader: 'You can now set up your business schedule.',
+        heading: hi,
+        body: `<p style="margin:0 0 12px;">You can now set up your business on <strong>${esc(APP_NAME)}</strong>: add your team, make your shifts and post your schedule.</p>
+               <p style="margin:0;">${hasAccount ? 'Just sign in and you’ll be taken to set up your business.' : 'Create your account with this email address and you’ll go straight to setting up your business.'}</p>`,
+        button: { label: hasAccount ? 'Set up my business' : 'Create my account', url },
+      }),
+      text: `You're approved to set up your business on ${APP_NAME}. ${hasAccount ? 'Sign in' : 'Create your account with this email'} here: ${url}`,
+    };
+  },
+
   reminder({ business, name, day, start_time, end_time, role_name, notes, url }) {
     const when = `${fmtDay(day, true)}, ${fmtTime(start_time)} to ${fmtTime(end_time)}`;
     return {

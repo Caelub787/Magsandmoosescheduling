@@ -9,6 +9,7 @@ import { teamView } from './views/team.js';
 import { templatesView } from './views/templates.js';
 import { settingsView } from './views/settings.js';
 import { availabilityView } from './views/availability.js';
+import { adminView } from './views/admin.js';
 
 const root = document.getElementById('app');
 
@@ -26,6 +27,7 @@ const ROUTES = [
   ['/team', teamView, { shell: true }],
   ['/templates', templatesView, { shell: true, manager: true }],
   ['/settings', settingsView, { shell: true }],
+  ['/admin', adminView, { shell: true }],
 ];
 
 function match(path) {
@@ -56,6 +58,7 @@ function navItems() {
   ];
   if (isManager()) items.push(['/templates', 'layers', 'Templates']);
   items.push(['/settings', 'settings', isManager() ? 'Settings' : 'Me']);
+  if (store.user?.admin) items.push(['/admin', 'shield', 'Site admin', true]);
   return items;
 }
 
@@ -128,7 +131,7 @@ function switchBusiness(anchor) {
       toast(`Switched to ${b.name}`);
     },
   }));
-  items.push({ icon: 'plus', label: 'Start another business', onClick: () => go('/setup?new=1') });
+  if (store.user.can_create) items.push({ icon: 'plus', label: 'Start another business', onClick: () => go('/setup?new=1') });
   popMenu(anchor, items);
 }
 
@@ -159,7 +162,7 @@ function errorView(err, retry) {
 }
 
 function skeleton() {
-  return h('div.stack', { style: { paddingTop: '8px' } },
+  return h('div.stack', { style: { paddingTop: '8px', animation: 'fade-in .3s var(--ease) both' } },
     h('div.skeleton', { style: { height: '34px', width: '40%' } }),
     h('div.skeleton', { style: { height: '18px', width: '60%' } }),
     h('div.skeleton', { style: { height: '160px', marginTop: '10px' } }),
@@ -204,6 +207,7 @@ async function render({ quiet = false } = {}) {
     shell.setActive(path);
   } else {
     shell = null;
+    connectLive(); // signed in pages without the menu (like setup) still get live updates
   }
 
   cleanup?.();
@@ -219,7 +223,15 @@ async function render({ quiet = false } = {}) {
 
   const slot = opts.shell ? shell.main : root;
   const scrollY = window.scrollY;
-  const slow = quiet ? null : setTimeout(() => { if (id === renderId && opts.shell) slot.replaceChildren(skeleton()); }, 160);
+  // Fade the old page out while the next one loads, instead of cutting straight to it.
+  const old = slot.firstElementChild;
+  let leaving = null;
+  if (!quiet && old && !old.classList.contains('leaving')) {
+    old.classList.add('leaving');
+    leaving = new Promise((r) => setTimeout(r, 140));
+  }
+  // Only show the loading placeholder if the page is slow, so quick pages never flash it.
+  const slow = quiet ? null : setTimeout(() => { if (id === renderId && opts.shell) slot.replaceChildren(skeleton()); }, 450);
   let el;
   try {
     el = await view(ctx);
@@ -228,6 +240,7 @@ async function render({ quiet = false } = {}) {
     el = errorView(err, render);
   }
   clearTimeout(slow);
+  if (leaving) await leaving;
   if (id !== renderId) return;
   el.classList.add(quiet ? 'quiet' : 'page');
   slot.replaceChildren(el);
@@ -304,6 +317,7 @@ async function applyLive() {
     if (types.has('me') || types.has('all')) {
       const me = await api('/me');
       store.businesses = me.businesses;
+      if (me.user) store.user = me.user;
     }
     if (store.biz && (types.has('biz') || types.has('all') || types.has('me'))) {
       const id = store.biz.business.id;

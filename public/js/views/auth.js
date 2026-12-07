@@ -104,7 +104,7 @@ export function login({ query }) {
 export function signup({ query }) {
   const err = errorBox();
   const name = h('input.input', { autocomplete: 'name', required: true, placeholder: 'Your name' });
-  const email = h('input.input', { type: 'email', autocomplete: 'email', required: true, inputmode: 'email', placeholder: 'you@example.com' });
+  const email = h('input.input', { type: 'email', autocomplete: 'email', required: true, inputmode: 'email', placeholder: 'you@example.com', value: query.get('email') || '' });
   const pw = passwordInput({ autocomplete: 'new-password', placeholder: 'At least 8 characters' });
   const submit = h('button.btn.primary.lg.block', { type: 'submit' }, 'Create my account');
   const form = h('form.stack', {
@@ -127,7 +127,7 @@ export function signup({ query }) {
 
   return authLayout([
     h('h1', 'Create your account'),
-    h('p.sub', 'Next you’ll set up your business. If you were invited to a team, you’ll go straight to it.'),
+    h('p.sub', 'If you were invited to a team, you’ll go straight to it. If you were approved to set up a business, you’ll do that next.'),
     form,
     h('p.form-note', { style: { marginTop: '18px' } },
       h('b', 'Joining a team? '), 'Sign up with the same email your manager used and you’ll be added automatically.'),

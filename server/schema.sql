@@ -186,3 +186,10 @@ CREATE TABLE IF NOT EXISTS reminders_sent (
   sent_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (shift_id, day, start_time)
 );
+
+-- People the site admin has allowed to set up their own business.
+CREATE TABLE IF NOT EXISTS approved_emails (
+  email       TEXT PRIMARY KEY,
+  name        TEXT NOT NULL DEFAULT '',
+  added_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

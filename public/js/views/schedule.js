@@ -1,6 +1,6 @@
 import {
   h, icon, api, store, isManager, roleById, memberById, templateById, toast, busy, errorBox, field, sheet, confirmDialog,
-  popMenu, avatar, roleTag, cvar, empty, toggle, segmented, shiftColor, shiftCheck, availCtx, dayToggles, loadBusiness,
+  popMenu, avatar, roleTag, cvar, empty, toggle, segmented, shiftColor, shiftCheck, availCtx, dayToggles, loadBusiness, morph,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, DAY_SHORT,
 } from '../lib.js';
 import { applyTemplateSheet } from './templates.js';
@@ -32,27 +32,38 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   const banner = h('div');
   const body = h('div');
 
-  async function load(dir = 0) {
-    s.dir = dir;
-    const no = ++s.loadNo;
-    const data = await api(`/b/${biz.id}/shifts?from=${s.week}&to=${addDays(s.week, 6)}`);
-    if (no !== s.loadNo) return;
+  // Weeks we've already fetched, so flipping back and forth is instant.
+  const cache = new Map();
+  const fetchWeek = (week) => api(`/b/${biz.id}/shifts?from=${week}&to=${addDays(week, 6)}`)
+    .then((d) => { cache.set(week, d); return d; });
+  const useData = (data) => {
     s.shifts = data.shifts;
     s.posted = data.posted || [];
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
+  };
+  // Quietly fetch the weeks on either side, so the arrows feel instant.
+  const prefetch = () => {
+    for (const w of [addDays(s.week, -7), addDays(s.week, 7)]) if (!cache.has(w)) fetchWeek(w).catch(() => {});
+  };
+
+  async function load() {
+    const no = ++s.loadNo;
+    const data = await fetchWeek(s.week);
+    if (no !== s.loadNo) return;
+    useData(data);
     s.seen = new Set();
     draw();
     s.seen = new Set(s.shifts.map((x) => x.id));
+    prefetch();
   }
 
   // Quietly fetch the latest (after our own save, or when someone else changes something).
   async function reload() {
     const no = ++s.loadNo;
-    const data = await api(`/b/${biz.id}/shifts?from=${s.week}&to=${addDays(s.week, 6)}`);
-    if (no !== s.loadNo) return;
-    s.shifts = data.shifts;
-    s.posted = data.posted || [];
-    s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
+    const week = s.week;
+    const data = await fetchWeek(week);
+    if (no !== s.loadNo || week !== s.week) return;
+    useData(data);
     s.dir = 0;
     draw();
     s.seen = new Set(s.shifts.map((x) => x.id));
@@ -71,24 +82,58 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     s.dir = 0;
     draw();
     s.seen = new Set(s.shifts.map((y) => y.id));
+    cache.clear();
     return reload().catch(() => {});
   }
 
-  onLive(() => { reload().catch(() => {}); });
+  onLive(() => { cache.clear(); reload().catch(() => {}); prefetch(); });
 
   function changeWeek(delta) {
     goToWeek(addDays(s.week, delta * 7), delta);
   }
 
-  function goToWeek(week, delta) {
+  async function goToWeek(week, delta) {
     if (week === s.week) return;
     const dir = delta || (week > s.week ? 1 : -1);
     s.week = week;
     s.day = today >= s.week && today < addDays(s.week, 7) ? today : s.week;
     const url = s.week === weekStartOf(today, ws) ? '/schedule' : `/schedule?week=${s.week}`;
     history.replaceState({}, '', url);
-    body.style.opacity = '.4';
-    load(dir).catch((err) => toast(err.message, { error: true })).finally(() => { body.style.opacity = ''; });
+    slideLabel(dir);
+    const no = ++s.loadNo;
+    const cached = cache.get(week);
+    if (cached) {
+      useData(cached);
+      showWeek(dir);
+      reload().catch(() => {}); // make sure it's up to date, without any flash
+    } else {
+      // Slide the old week out while the new one loads, then slide the new one in.
+      const old = body.firstElementChild;
+      old?.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-dir * 26}px)` }],
+        { duration: 170, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+      try {
+        const [data] = await Promise.all([fetchWeek(week), new Promise((r) => setTimeout(r, 150))]);
+        if (no !== s.loadNo) return;
+        useData(data);
+        showWeek(dir);
+      } catch (err) {
+        old?.getAnimations().forEach((a) => a.cancel());
+        toast(err.message, { error: true });
+      }
+    }
+    prefetch();
+  }
+
+  function showWeek(dir) {
+    s.seen = new Set(s.shifts.map((x) => x.id)); // the whole week slides in, no popping on each shift
+    s.dir = dir;
+    draw();
+  }
+
+  function slideLabel(dir) {
+    weekLabel.textContent = fmtWeek(s.week);
+    weekLabel.animate([{ opacity: 0, transform: `translateX(${dir * 12}px)` }, { opacity: 1, transform: 'none' }],
+      { duration: 300, easing: 'cubic-bezier(.22, 1, .36, 1)' });
   }
 
   const days = () => Array.from({ length: 7 }, (_, i) => addDays(s.week, i));
@@ -221,10 +266,46 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       const has = s.shifts.some((x) => x.day === d && (!s.onlyMe || x.member_id === store.biz.me.id));
       return h('button', {
         type: 'button', class: [d === s.day ? 'on' : '', d === today ? 'today' : ''].join(' '), 'aria-label': fmtDate(d, 'long'),
-        onclick: () => { s.day = d; draw(); },
+        'data-day': d,
       }, h('span.d', DAY_SHORT[parseKey(d).getDay()].slice(0, 3)), h('span.n', parseKey(d).getDate()), h(`span.dot${has ? '' : '.none'}`));
     }));
 
+    const listWrap = h('div.day-list-wrap');
+    const showDay = (d, dir = 0) => {
+      if (d === s.day && listWrap.firstChild) return;
+      const before = s.day;
+      s.day = d;
+      for (const btn of strip.children) btn.classList.toggle('on', btn.dataset.day === d);
+      const card = dayList(ds);
+      const moveDir = dir || (d > before ? 1 : -1);
+      if (listWrap.firstChild) {
+        card.style.animation = `${moveDir > 0 ? 'slide-l' : 'slide-r'} .32s var(--ease) both`;
+      }
+      listWrap.replaceChildren(card);
+    };
+    for (const btn of strip.children) btn.onclick = () => showDay(btn.dataset.day);
+    listWrap.append(dayList(ds));
+
+    // Swipe left or right to change the day.
+    let sx = null;
+    let sy = null;
+    listWrap.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    listWrap.addEventListener('touchend', (e) => {
+      if (sx === null) return;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      sx = null;
+      if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 2.5) return;
+      const i = ds.indexOf(s.day) + (dx < 0 ? 1 : -1);
+      if (i < 0) changeWeek(-1);
+      else if (i > 6) changeWeek(1);
+      else showDay(ds[i], dx < 0 ? 1 : -1);
+    }, { passive: true });
+
+    return h('div', strip, listWrap);
+  }
+
+  function dayList() {
     const list = people();
     const changed = manager ? changedSet() : new Set();
     const working = list.filter((m) => s.shifts.some((x) => x.member_id === m.id && x.day === s.day));
@@ -241,30 +322,12 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: saved }) }, icon('plus')) : null);
     };
 
-    const listCard = h('div.card.flush.day-list',
+    return h('div.card.flush.day-list',
       h('div', { style: { padding: '14px 16px 4px' } }, h('div.bold', fmtDate(s.day, 'long')),
         h('div.small.muted', working.length ? `${working.length} working` : 'Nobody is scheduled')),
       working.map(row),
       off.length && working.length ? h('div.tiny.muted.bold', { style: { padding: '12px 16px 0', letterSpacing: '.05em' } }, 'NOT WORKING') : null,
       off.map(row));
-
-    // Swipe left or right to change the day.
-    let sx = null;
-    let sy = null;
-    listCard.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-    listCard.addEventListener('touchend', (e) => {
-      if (sx === null) return;
-      const dx = e.changedTouches[0].clientX - sx;
-      const dy = e.changedTouches[0].clientY - sy;
-      sx = null;
-      if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 2.5) return;
-      const i = ds.indexOf(s.day) + (dx < 0 ? 1 : -1);
-      if (i < 0) changeWeek(-1);
-      else if (i > 6) changeWeek(1);
-      else { s.day = ds[i]; s.dir = dx < 0 ? 1 : -1; draw(); }
-    }, { passive: true });
-
-    return h('div', strip, listCard);
   }
 
   /* ---------- draw ---------- */
@@ -283,9 +346,16 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       content = narrow() ? dayView() : weekGrid();
     }
     if (s.dir) {
-      content.style.animation = `${s.dir > 0 ? 'slide-l' : 'slide-r'} .4s var(--ease) both`;
+      content.style.animation = `${s.dir > 0 ? 'slide-l' : 'slide-r'} .34s var(--ease) both`;
       s.dir = 0;
+      // Hold the page height for a moment so nothing below jumps while the new week slides in.
+      body.style.minHeight = `${body.offsetHeight}px`;
+      clearTimeout(s.heightTimer);
+      s.heightTimer = setTimeout(() => { body.style.minHeight = ''; }, 380);
+    } else if (s.fade) {
+      content.style.animation = 'fade-in .25s var(--ease) both';
     }
+    s.fade = false;
     body.replaceChildren(content);
     todayBtn.classList.toggle('hide', s.week === weekStartOf(today, ws));
   }
@@ -487,6 +557,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       localStorage.setItem('showAvail', s.showAvail ? '1' : '0');
       availBtn.setAttribute('aria-pressed', String(s.showAvail));
       availBtn.classList.toggle('on', s.showAvail);
+      s.fade = true;
       draw();
     },
   }, icon('eye'), h('span.hide-sm', 'Availability'));
@@ -507,6 +578,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     : h('div.sched-actions', segmented([[false, 'Everyone'], [true, 'Just me']], s.onlyMe, (v) => {
       s.onlyMe = v;
       localStorage.setItem('onlyMe', v ? '1' : '0');
+      s.fade = true;
       draw();
     }));
 
@@ -597,9 +669,13 @@ export function shiftEditor({ shift, memberId, day, shifts = [], onSaved }) {
     const id = Number(who.value);
     const c = id ? shiftCheck({ ...base, member_id: id }, shifts) : { problems: [] };
     level = c.problems.some((p) => p.level === 'bad') ? 'bad' : c.problems.length ? 'warn' : '';
-    warnBox.replaceChildren(...(c.problems.length ? [h(`div.warn-box.${level}`, icon('alert'),
-      h('div.grow', c.problems.map((p) => h('div', p.text)),
-        h('div.small', { style: { opacity: '.8', marginTop: '4px' } }, 'You can still add it. It’ll be marked on the schedule so you can fix it later.')))] : []));
+    const key = c.problems.map((p) => p.text).join('|');
+    if (warnBox.dataset.key !== key) {
+      warnBox.dataset.key = key;
+      morph(warnBox, () => warnBox.replaceChildren(...(c.problems.length ? [h(`div.warn-box.${level}`, icon('alert'),
+        h('div.grow', c.problems.map((p) => h('div', p.text)),
+          h('div.small', { style: { opacity: '.8', marginTop: '4px' } }, 'You can still add it. It’ll be marked on the schedule so you can fix it later.')))] : [])));
+    }
     save.textContent = level === 'bad' ? (editing ? 'Save anyway' : 'Add anyway') : (editing ? 'Save' : 'Add shift');
     save.classList.toggle('coral', level === 'bad');
     save.classList.toggle('primary', level !== 'bad');

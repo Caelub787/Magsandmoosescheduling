@@ -173,7 +173,8 @@ export async function settingsView({ onLive }) {
   const account = h('div.card',
     h('div.stack.tight',
       h('button.btn.block', { type: 'button', onclick: signOut }, icon('logout'), 'Sign out'),
-      h('a.btn.ghost.block', { href: '/setup?new=1' }, icon('plus'), 'Start another business'),
+      store.user.can_create ? h('a.btn.ghost.block', { href: '/setup?new=1' }, icon('plus'), 'Start another business') : null,
+      store.user.admin ? h('a.btn.ghost.block', { href: '/admin' }, icon('shield'), 'Site admin') : null,
       leave));
 
   return h('div',

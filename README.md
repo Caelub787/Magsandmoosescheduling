@@ -47,10 +47,11 @@ Brevo's free plan sends **300 emails a day** and you don't need to own a website
 1. Push this code to your GitHub repo (already done if you're reading this on GitHub).
 2. Go to **render.com**, sign up with GitHub.
 3. Click **New** then **Blueprint**, and pick this repo. Render reads `render.yaml` and sets everything up.
-4. It will ask for three values:
+4. It will ask for four values:
    * `DATABASE_URL`: the Neon connection string from Step 1
    * `BREVO_API_KEY`: the key from Step 2
    * `EMAIL_FROM`: the sender from Step 2, written like `ReedScheduling <you@gmail.com>`
+   * `ADMIN_EMAIL`: the email of the account that runs the site (you). That account gets a **Site admin** page where you approve who can set up a business. Nobody else can start a business without your approval (people joining a team by invite don't need it)
 5. Click **Apply**. The first deploy takes a few minutes.
 6. Open the link Render gives you (something like `https://reedscheduling.onrender.com`), sign up, and follow the setup screens.
 
