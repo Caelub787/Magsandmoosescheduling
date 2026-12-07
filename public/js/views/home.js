@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, isManager, roleById, memberById, avatar, roleTag, cvar, copyText, loadBusiness, shiftColor,
+  h, icon, api, store, isManager, segmented, roleById, memberById, avatar, roleTag, cvar, copyText, loadBusiness, shiftColor,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, relativeDay, greeting, DAY_SHORT,
 } from '../lib.js';
 import { shiftDetails, shiftEditor } from './schedule.js';
@@ -108,28 +108,68 @@ export async function homeView() {
   const head = h('div.page-head',
     h('div', h('div.kicker', fmtDate(today, 'long')), h('h1', `${greeting()}, ${first}`), h('p', biz.business.name)));
 
-  const todayCard = h('div.card',
+  const postedToday = (data.posted || all).filter((x) => x.day === today).sort((a, b) => a.start_time.localeCompare(b.start_time));
+  const todayCard = (list, draft) => h('div.card',
     h('div.card-title', h('h3', 'Working today'), h('a.small', { href: '/schedule' }, 'Full schedule')),
-    todays.length ? h('div', todays.map((x) => shiftLine(x, { showPerson: true })))
-      : h('p.muted', { style: { padding: '6px 0' } }, manager ? 'Nobody is on the schedule today.' : 'Nobody is on the posted schedule today.'));
+    list.length ? h('div', list.map((x) => shiftLine(x, { showPerson: true })))
+      : h('p.muted', { style: { padding: '6px 0' } }, draft ? 'Nobody is on the schedule today.' : 'Nobody is on the posted schedule today.'));
 
-  if (!manager) {
+  // Managers can flip between their own shifts and the team view. Remembered per device.
+  const VIEW_KEY = 'home-view';
+  let view = localStorage.getItem(VIEW_KEY) === 'team' ? 'team' : 'me';
+  const switchTo = (v) => {
+    if (v === view) return;
+    view = v;
+    try { localStorage.setItem(VIEW_KEY, v); } catch {}
+    toggle?.set(v);
+    const next = v === 'team' ? teamBody() : personal();
+    const dir = v === 'team' ? 1 : -1;
+    body.animate([{ opacity: 1, transform: 'translateX(0)' }, { opacity: 0, transform: `translateX(${-24 * dir}px)` }],
+      { duration: 140, easing: 'ease-in' }).finished.catch(() => {}).then(() => {
+      body.replaceChildren(next);
+      body.animate([{ opacity: 0, transform: `translateX(${24 * dir}px)` }, { opacity: 1, transform: 'translateX(0)' }],
+        { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    });
+  };
+  const toggle = manager ? segmented([['me', 'My shifts'], ['team', 'Team']], view, switchTo) : null;
+  if (toggle) toggle.classList.add('home-toggle');
+  if (toggle) head.append(toggle);
+  const body = h('div');
+
+  // A small heads up on the personal view when the team side needs you.
+  const teamNudge = () => {
+    const asks = biz.timeoff.filter((t) => t.status === 'pending' && t.end_date >= today).length;
+    const unpublished = data.weeks.filter((w) => Number(w.changes) && w.week_start >= week).length;
+    const bits = [
+      asks ? `${asks} time off ask${asks === 1 ? '' : 's'}` : null,
+      unpublished ? `${unpublished === 1 ? 'A week has' : `${unpublished} weeks have`} changes not published` : null,
+    ].filter(Boolean);
+    if (!bits.length) return null;
+    return h('button.card.link-card.nudge', { type: 'button', onclick: () => switchTo('team') },
+      h('div.row', { style: { gap: '14px' } },
+        h('div.ico-round.sun', icon('alert')),
+        h('div.grow', h('div.bold', 'Your team needs you'), h('div.small.muted', bits.join(' · '))),
+        h('span.muted', icon('right'))));
+  };
+
+  // Your own shifts, what's on today, and your availability. Everyone gets this; it's the default for managers too.
+  const personal = () => {
     const upcoming = mine.filter((x) => x.day >= today);
     const thisWeekMine = mine.filter((x) => x.day < addDays(week, 7));
     const later = upcoming.filter((x) => x.day >= addDays(week, 7));
-    const weekHours = mine.filter((x) => x.day < addDays(week, 7)).reduce((a, x) => a + shiftHours(x), 0);
-    return h('div',
-      head,
-      h('div.home-grid',
-        h('div.col.stagger',
-          nextShiftCard(upcoming, mine),
-          h('div.card',
-            h('div.card-title', h('h3', 'This week'), h('span.pill.teal', fmtHours(weekHours))),
-            thisWeekMine.length ? h('div', thisWeekMine.map((x) => shiftLine(x)))
-              : h('p.muted', 'You’re not on the schedule this week.')),
-          later.length ? h('div.card', h('div.card-title', h('h3', 'Coming up')), h('div', later.map((x) => shiftLine(x)))) : null),
-        h('div.col.stagger', todayCard, availabilityCard(), calendarCard())));
-  }
+    const weekHours = thisWeekMine.reduce((a, x) => a + shiftHours(x), 0);
+    return h('div.home-grid',
+      h('div.col.stagger',
+        nextShiftCard(upcoming, mine),
+        h('div.card',
+          h('div.card-title', h('h3', 'This week'), h('span.pill.teal', fmtHours(weekHours))),
+          thisWeekMine.length ? h('div', thisWeekMine.map((x) => shiftLine(x)))
+            : h('p.muted', 'You’re not on the schedule this week.')),
+        later.length ? h('div.card', h('div.card-title', h('h3', 'Coming up')), h('div', later.map((x) => shiftLine(x)))) : null),
+      h('div.col.stagger', manager ? teamNudge() : null, todayCard(postedToday, false), availabilityCard(), calendarCard()));
+  };
+
+  if (!manager) return h('div', head, personal());
 
   /* ---------- manager ---------- */
   const published = data.weeks.find((w) => w.week_start === week);
@@ -176,11 +216,7 @@ export async function homeView() {
       h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => inviteSheet(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:refresh')); }) }, icon('mail'), 'Invite someone'),
       h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => templateEditor({ onSaved: () => loadBusiness(biz.business.id) }) }, icon('layers'), 'New template')));
 
-  const myUpcoming = mine.filter((x) => x.day >= today);
-
-  return h('div',
-    head,
-    h('div.stack.loose',
+  const teamBody = () => h('div.stack.loose',
       checklist,
       h('div.stats.stagger',
         stat(thisWeek.length, 'Shifts this week'),
@@ -190,11 +226,11 @@ export async function homeView() {
       timeOffRequests(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:refresh')); }),
       h('div.home-grid',
         h('div.col.stagger',
-          todayCard,
+          todayCard(todays, true),
           h('div.card.flush', h('div', { style: { padding: '18px 20px 6px' } }, h('h3', 'Your weeks')),
             h('div.list', weekCard(week, published, thisWeek.length), weekCard(nextWeek, nextPublished, nextWeekCount)))),
-        h('div.col.stagger',
-          myUpcoming.length ? nextShiftCard(myUpcoming) : null,
-          quick,
-          calendarCard()))));
+        h('div.col.stagger', quick)));
+
+  body.append(view === 'team' ? teamBody() : personal());
+  return h('div', head, body);
 }

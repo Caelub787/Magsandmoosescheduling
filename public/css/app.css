@@ -888,3 +888,9 @@ button.shift-chip:active { transform: scale(.97); }
 }
 .shift-chip.flag-bad, .shift-chip.flag-warn { padding-right: 30px; }
 .fill-name .small { white-space: nowrap; }
+
+/* Home: switch between your own shifts and the team */
+.page-head .home-toggle { flex: none; }
+@media (max-width: 640px) { .page-head .home-toggle { width: 100%; } .page-head .home-toggle button { flex: 1; } }
+button.link-card { width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.ico-round.sun { background: var(--sun-50); color: var(--sun-700, #a16207); }

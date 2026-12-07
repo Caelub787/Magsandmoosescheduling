@@ -532,7 +532,8 @@ api.post('/b/:bid/members', async (req, res) => {
   const mail = email(req.body.email);
   if (!name) throw bad('Add their name.');
   if (!isEmail(mail)) throw bad(`"${mail || 'That'}" doesn't look like an email address.`);
-  const access = req.body.access === 'manager' ? 'manager' : 'employee';
+  // Only the owner decides who is a manager.
+  const access = req.member.access === 'owner' && req.body.access === 'manager' ? 'manager' : 'employee';
   if (await one('SELECT 1 FROM members WHERE business_id = $1 AND email = $2', [req.biz.id, mail])) {
     throw new HttpError(409, `${mail} is already on your team.`);
   }
@@ -576,7 +577,11 @@ api.patch('/b/:bid/members/:id', async (req, res) => {
   if (!name) throw bad('Their name can’t be empty.');
   let access = m.access;
   if (req.body.access && m.access !== 'owner') {
-    access = req.body.access === 'manager' ? 'manager' : 'employee';
+    const want = req.body.access === 'manager' ? 'manager' : 'employee';
+    if (want !== m.access && req.member.access !== 'owner') {
+      throw new HttpError(403, 'Only the owner can change who is a manager.');
+    }
+    access = want;
   }
   const roleId = req.body.role_id !== undefined ? await checkRole(req.biz.id, intOrNull(req.body.role_id)) : m.role_id;
   const updated = await one(
@@ -591,6 +596,9 @@ api.delete('/b/:bid/members/:id', async (req, res) => {
   const m = await one('SELECT * FROM members WHERE id = $1 AND business_id = $2', [req.params.id, req.biz.id]);
   if (!m) throw new HttpError(404, 'Person not found.');
   if (m.access === 'owner') throw bad('The owner can’t be removed.');
+  if (m.access === 'manager' && req.member.access !== 'owner') {
+    throw new HttpError(403, 'Only the owner can remove a manager.');
+  }
   await q('DELETE FROM members WHERE id = $1', [m.id]);
   notifyUser(m.user_id);
   res.json({ ok: true });

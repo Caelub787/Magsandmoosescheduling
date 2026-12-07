@@ -4,6 +4,7 @@ import {
 } from '../lib.js';
 import { timeOffRequests, personAvailability } from './availability.js';
 
+const iAmOwner = () => store.biz.me.access === 'owner';
 const accessLabel = (a) => (a === 'owner' ? 'Owner' : a === 'manager' ? 'Manager' : null);
 
 export async function teamView({ refresh, onLive }) {
@@ -79,8 +80,8 @@ export function inviteSheet(onDone) {
       field('Name', name),
       field('Email', email, 'We’ll send them a link to join.'),
       field('Role', role),
-      h('div.field', h('div.label', 'What can they do?'), access,
-        h('div.hint', 'Managers can make, change and publish the schedule, and manage the team, roles and templates. Team members can only see the schedule.')),
+      iAmOwner() ? h('div.field', h('div.label', 'What can they do?'), access,
+        h('div.hint', 'Managers can make, change and publish the schedule, and manage the team, roles and templates. Team members can only see the schedule.')) : null,
       h('div.field', h('div.label', 'Their color'), colorPicker(v.color, (c) => { v.color = c; })),
       !biz.emailReady ? h('p.form-note', 'Email isn’t set up on the server yet. You’ll get a link to send them yourself.') : null),
     foot: [cancel, send],
@@ -144,7 +145,9 @@ function memberEditor(m, onDone) {
 
   const save = h('button.btn.primary', { type: 'button' }, 'Save');
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
-  const remove = !isOwner && !isMe ? h('button.btn.danger.left', { type: 'button' }, icon('trash'), 'Remove') : null;
+  // Managers can look after team members, but only the owner can change or remove a manager.
+  const canTouch = !isOwner && !isMe && (iAmOwner() || m.access !== 'manager');
+  const remove = canTouch ? h('button.btn.danger.left', { type: 'button' }, icon('trash'), 'Remove') : null;
 
   const s = sheet({
     title: m.name,
@@ -154,9 +157,11 @@ function memberEditor(m, onDone) {
       err,
       field('Name', name),
       field('Role', role),
-      !isOwner && !isMe ? h('div.field', h('div.label', 'What can they do?'),
+      !isOwner && !isMe && iAmOwner() ? h('div.field', h('div.label', 'What can they do?'),
         segmented([['employee', 'Team member'], ['manager', 'Manager']], v.access, (a) => { v.access = a; }),
         h('div.hint', 'Managers can make, change and publish the schedule, and manage the team, roles and templates. Team members can only see the schedule.')) : null,
+      !isOwner && !isMe && !iAmOwner() && m.access === 'manager'
+        ? h('p.small.muted', 'They’re a manager. Only the owner can change that or remove them.') : null,
       h('div.field', h('div.label', 'Their color'), colorPicker(v.color, (c) => { v.color = c; })),
       h('div.sheet-section', h('h3', 'Availability'), personAvailability(m, onDone))),
     foot: [remove, cancel, save],
@@ -167,7 +172,7 @@ function memberEditor(m, onDone) {
     try {
       await api(`/b/${biz.business.id}/members/${m.id}`, {
         method: 'PATCH',
-        body: { name: name.value, role_id: role.value ? Number(role.value) : null, access: v.access, color: v.color },
+        body: { name: name.value, role_id: role.value ? Number(role.value) : null, access: iAmOwner() ? v.access : undefined, color: v.color },
       });
       s.close();
       toast('Saved');
