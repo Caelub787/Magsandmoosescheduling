@@ -213,7 +213,7 @@ export async function homeView() {
     h('div.card-title', h('h3', 'Quick actions')),
     h('div.stack.tight',
       h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => shiftEditor({ day: today, onSaved: () => window.dispatchEvent(new Event('app:refresh')) }) }, icon('plus'), 'Add a shift'),
-      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => inviteSheet(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:refresh')); }) }, icon('mail'), 'Invite someone'),
+      h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => inviteSheet(async () => { await loadBusiness(biz.business.id); window.dispatchEvent(new Event('app:refresh')); }) }, icon('mail'), 'Invite people'),
       h('button.btn.soft.block', { type: 'button', style: { justifyContent: 'flex-start' }, onclick: () => templateEditor({ onSaved: () => loadBusiness(biz.business.id) }) }, icon('layers'), 'New template')));
 
   const teamBody = () => h('div.stack.loose',

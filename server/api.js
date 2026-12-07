@@ -536,36 +536,64 @@ api.post('/b/:bid/templates/:id/apply', async (req, res) => {
 
 /* ---------- team members ---------- */
 
-api.post('/b/:bid/members', async (req, res) => {
-  requireManager(req);
-  const name = str(req.body.name, 80);
-  const mail = email(req.body.email);
+// Add one person to the team and (usually) email them an invite. Throws with a friendly message if it can't.
+async function addMember(req, body) {
+  const name = str(body.name, 80);
+  const mail = email(body.email);
   if (!name) throw bad('Add their name.');
   if (!isEmail(mail)) throw bad(`"${mail || 'That'}" doesn't look like an email address.`);
   // Only the owner decides who is a manager.
-  const access = req.member.access === 'owner' && req.body.access === 'manager' ? 'manager' : 'employee';
+  const access = req.member.access === 'owner' && body.access === 'manager' ? 'manager' : 'employee';
   if (await one('SELECT 1 FROM members WHERE business_id = $1 AND email = $2', [req.biz.id, mail])) {
     throw new HttpError(409, `${mail} is already on your team.`);
   }
-  const roleId = await checkRole(req.biz.id, intOrNull(req.body.role_id));
+  const roleId = await checkRole(req.biz.id, intOrNull(body.role_id));
   const existingUser = await one('SELECT id, name FROM users WHERE email = $1', [mail]);
   const token = existingUser ? null : randomToken(24);
   const member = await one(
     `INSERT INTO members (business_id, user_id, email, name, access, role_id, color, invite_token, cal_token, invited_at, joined_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), $10) RETURNING *`,
-    [req.biz.id, existingUser?.id || null, mail, name, access, roleId, color(req.body.color), token, randomToken(18), existingUser ? new Date() : null]
+    [req.biz.id, existingUser?.id || null, mail, name, access, roleId, color(body.color), token, randomToken(18), existingUser ? new Date() : null]
   );
 
   if (existingUser) notifyUser(existingUser.id);
   let emailed = false;
-  if (req.body.send !== false) {
+  if (body.send !== false) {
     const base = appUrl(req);
     const msg = existingUser
       ? messages.added({ business: req.biz.name, inviter: req.user.name, name, url: base })
       : messages.invite({ business: req.biz.name, inviter: req.user.name, name, url: `${base}/join/${token}` });
     emailed = (await sendEmail({ to: mail, toName: name, ...msg })).sent;
   }
-  res.json({ member: publicMember(member, true, req), emailed });
+  return { member: publicMember(member, true, req), emailed };
+}
+
+api.post('/b/:bid/members', async (req, res) => {
+  requireManager(req);
+  res.json(await addMember(req, req.body));
+});
+
+// Invite a whole list at once. Each person succeeds or fails on their own.
+api.post('/b/:bid/members/bulk', async (req, res) => {
+  requireManager(req);
+  const people = Array.isArray(req.body.people) ? req.body.people : [];
+  if (!people.length) throw bad('Add at least one person.');
+  if (people.length > 50) throw bad('Please invite 50 people or fewer at a time.');
+  const seen = new Set();
+  const results = [];
+  for (const p of people) {
+    const mail = email(p?.email);
+    if (mail && seen.has(mail)) { results.push({ ok: false, error: `${mail} is in the list twice.` }); continue; }
+    seen.add(mail);
+    try {
+      const r = await addMember(req, { ...p, access: req.body.access, send: req.body.send });
+      results.push({ ok: true, ...r });
+    } catch (err) {
+      if (!(err instanceof HttpError)) throw err;
+      results.push({ ok: false, error: err.message });
+    }
+  }
+  res.json({ results });
 });
 
 api.post('/b/:bid/members/:id/invite', async (req, res) => {

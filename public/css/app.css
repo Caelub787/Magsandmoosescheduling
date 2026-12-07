@@ -1030,3 +1030,24 @@ body.dragging { -webkit-user-select: none; user-select: none; }
   .undo-redo { gap: 2px; }
   .sched-actions { gap: 4px; }
 }
+
+/* ============ Invite people ============ */
+.invite-rows { display: flex; flex-direction: column; gap: 8px; }
+.invite-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 6px; align-items: center;
+  animation: pop .3s var(--ease) both;
+}
+.invite-fields { display: grid; grid-template-columns: 1fr 1.25fr .9fr; gap: 6px; min-width: 0; }
+.invite-fields .input, .invite-fields .select { min-width: 0; }
+.invite-err { grid-column: 1 / -1; font-size: 13px; font-weight: 800; color: #c2462e; }
+.invite-err:empty { display: none; }
+.invite-row.bad .input { border-color: #e5a091; }
+.paste-wrap { margin-top: 10px; }
+.paste-wrap[hidden], .field[hidden] { display: none; }
+@media (max-width: 640px) {
+  .invite-row { padding: 10px; border: 1px solid var(--line-2); border-radius: 16px; background: #fcfbf8; align-items: start; }
+  .invite-fields { grid-template-columns: 1fr 1fr; }
+  .invite-fields .input[type="email"] { grid-column: 1 / -1; grid-row: 2; }
+  .invite-fields .input:first-child { grid-column: 1 / -1; }
+  .invite-fields .select { grid-column: 1 / -1; }
+}
