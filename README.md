@@ -11,7 +11,9 @@ A friendly scheduling app for small teams. Works on phones and computers, and ca
 * Change something after publishing? Your team keeps seeing the old version until you hit **Publish** again, and you choose whether to email the people affected
 * Employees set their availability (times they can't work, shifts they'd like, repeating every week or just once), the hours they want each week, notes, and time off requests
 * While building the schedule you see everyone's availability right in the grid. Shifts that clash get a red flag, but you can always add them anyway
-* **Fill the week** hands out your template shifts based on availability, hours wanted, roles and regular shifts you set for people
+* **Open shifts** sit at the top of the schedule: every template shift nobody has yet. Tap one to pick someone (free people first), or drag it onto a person. Any shift can be dragged to another person or day, or back to Open shifts
+* **Fill the week** hands out the open shifts. It never gives anyone a shift they can't work, covers as many shifts as possible, and only then goes by priority people, shifts people like, roles and hours wanted. Shifts nobody can take stay open unless you turn on "Fill shifts nobody is free for"
+* **Priority people** on a template get first pick of that shift when filling the week
 * Optional reminder emails 12 or 24 hours before each shift
 * Employees see their next shift, their week, and who's working with them
 * Calendar sync so shifts show up in Google Calendar, Apple Calendar or Outlook
@@ -51,7 +53,7 @@ Brevo's free plan sends **300 emails a day** and you don't need to own a website
    * `DATABASE_URL`: the Neon connection string from Step 1
    * `BREVO_API_KEY`: the key from Step 2
    * `EMAIL_FROM`: the sender from Step 2, written like `ReedScheduling <you@gmail.com>`
-   * `ADMIN_EMAIL`: the email of the account that runs the site (you). That account gets a **Site admin** page where you approve who can set up a business. Nobody else can start a business without your approval (people joining a team by invite don't need it)
+   * `ADMIN_EMAIL` (optional): the site owner's account is already built in as admin. Use this to add more admin accounts. Admins get a **Site admin** page where you approve who can set up a business. Nobody else can start a business without your approval (people joining a team by invite don't need it)
 5. Click **Apply**. The first deploy takes a few minutes.
 6. Open the link Render gives you (something like `https://reedscheduling.onrender.com`), sign up, and follow the setup screens.
 

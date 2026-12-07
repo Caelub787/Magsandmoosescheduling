@@ -106,7 +106,7 @@ export async function homeView() {
   const first = store.user.name.split(' ')[0];
 
   const head = h('div.page-head',
-    h('div', h('div.kicker', fmtDate(today, 'long')), h('h1', `${greeting()}, ${first}`), h('p', biz.business.name)));
+    h('div', h('div.kicker', fmtDate(today, 'long')), h('h1', `${greeting()}, ${first}`), h('p.home-head-biz', biz.business.name)));
 
   const postedToday = (data.posted || all).filter((x) => x.day === today).sort((a, b) => a.start_time.localeCompare(b.start_time));
   const todayCard = (list, draft) => h('div.card',

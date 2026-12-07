@@ -109,3 +109,29 @@ export function dayNotes(memberId, day, { availability = [], timeoff = [], templ
   }
   return out;
 }
+
+// Does this shift fill one of a template's spots? (Made from it, or a hand made shift with the same hours.)
+export function templateCovers(s, tpl) {
+  if (s.template_id) return s.template_id === tpl.id;
+  return s.start_time === tpl.start_time && s.end_time === tpl.end_time && (!tpl.role_id || s.role_id === tpl.role_id);
+}
+
+/**
+ * Template shifts nobody has yet: every template runs on its days with `staff` people.
+ * Returns [{ tpl, day, n }] where n is how many spots are still open. Skips are spots the
+ * manager said aren't needed that day.
+ */
+export function openSlots({ templates = [], shifts = [], days = [], skips = [] }) {
+  const out = [];
+  for (const day of days) {
+    const wd = weekdayOf(day);
+    for (const tpl of templates) {
+      if (!(tpl.days || []).includes(wd)) continue;
+      const have = shifts.filter((s) => s.day === day && templateCovers(s, tpl)).length;
+      const skipped = skips.filter((k) => k.template_id === tpl.id && k.day === day).reduce((a, k) => a + Number(k.count || 1), 0);
+      const n = (tpl.staff || 1) - have - skipped;
+      if (n > 0) out.push({ tpl, day, n });
+    }
+  }
+  return out;
+}

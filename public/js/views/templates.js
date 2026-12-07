@@ -17,7 +17,7 @@ export async function templatesView({ refresh, onLive }) {
       try {
         await api(`/b/${biz.business.id}/templates`, {
           method: 'POST',
-          body: { name: name.slice(0, 50), start_time: t.start_time, end_time: t.end_time, break_minutes: t.break_minutes, role_id: t.role_id, color: t.color, notes: t.notes, days: t.days, staff: t.staff },
+          body: { name: name.slice(0, 50), start_time: t.start_time, end_time: t.end_time, break_minutes: t.break_minutes, role_id: t.role_id, color: t.color, notes: t.notes, days: t.days, staff: t.staff, priority: t.priority || [] },
         });
         toast(`Made a copy: ${name}`);
         await reload();
@@ -39,7 +39,8 @@ export async function templatesView({ refresh, onLive }) {
           h('span.pill', fmtHours(shiftHours(t))),
           t.break_minutes ? h('span.pill', `${t.break_minutes} min break`) : null,
           roleTag(role),
-          t.days?.length ? h('span.pill', `${daysText(t.days)}${t.staff > 1 ? ` · ${t.staff} people` : ''}`) : null),
+          t.days?.length ? h('span.pill', `${daysText(t.days)}${t.staff > 1 ? ` · ${t.staff} people` : ''}`) : null,
+          priorityNames(t) ? h('span.pill.sun', { title: 'Gets first pick when you fill the week' }, icon('star'), priorityNames(t)) : null),
         t.notes ? h('p.small.muted', { style: { marginTop: '10px' } }, t.notes) : null),
       h('div.foot',
         h('button.btn.soft.sm.block', { type: 'button', onclick: () => applyTemplateSheet({ template: t }) }, icon('users'), 'Add to people')));
@@ -62,6 +63,8 @@ export async function templatesView({ refresh, onLive }) {
     list);
 }
 
+const priorityNames = (t) => (t.priority || []).map((id) => store.biz.members.find((m) => m.id === id)?.name.split(' ')[0]).filter(Boolean).join(', ');
+
 /* ---------- Make or edit a template ---------- */
 
 export function templateEditor({ template, onSaved }) {
@@ -77,6 +80,7 @@ export function templateEditor({ template, onSaved }) {
     notes: template?.notes || '',
     days: [...(template?.days || [])],
     staff: template?.staff || 1,
+    priority: [...(template?.priority || [])].filter((id) => store.biz.members.some((m) => m.id === id)),
   };
   const err = errorBox();
   const name = h('input.input', { value: v.name, placeholder: 'Like “Opening” or “Weekend close”', maxlength: 50 });
@@ -97,6 +101,17 @@ export function templateEditor({ template, onSaved }) {
     staffNum,
     h('button.btn.icon.sm', { type: 'button', 'aria-label': 'More people', onclick: () => stepStaff(1) }, '+'));
 
+  // Priority people: tap in the order they should get first pick.
+  const prio = h('div.chip-row');
+  const drawPrio = () => prio.replaceChildren(...store.biz.members.map((m) => {
+    const rank = v.priority.indexOf(m.id);
+    return h('button.chip-choice', {
+      type: 'button', class: rank >= 0 ? 'on' : '', 'aria-pressed': String(rank >= 0),
+      onclick: () => { v.priority = rank >= 0 ? v.priority.filter((x) => x !== m.id) : [...v.priority, m.id]; drawPrio(); },
+    }, rank >= 0 && v.priority.length > 1 ? h('span.rank', String(rank + 1)) : null, m.name.split(' ')[0]);
+  }));
+  drawPrio();
+
   const save = h('button.btn.primary', { type: 'button' }, editing ? 'Save' : 'Create template');
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const del = editing ? h('button.btn.danger.left', { type: 'button' }, icon('trash'), 'Delete') : null;
@@ -113,6 +128,8 @@ export function templateEditor({ template, onSaved }) {
         dayToggles(v.days, (d) => { v.days = d; }, store.biz.business.week_start),
         h('div.hint', 'Optional. Used by “Fill the week” on the Schedule page.')),
       h('div.field', h('div.label', 'People needed each time'), staffStep),
+      h('div.field', h('div.label', 'Priority people'), prio,
+        h('div.hint', 'Fill the week gives this shift to them first, as long as they can work it and every other shift still gets covered.')),
       field('Notes', notes),
       h('div.row.end', total)),
     foot: [del, cancel, save],
@@ -120,7 +137,7 @@ export function templateEditor({ template, onSaved }) {
   cancel.onclick = () => s.close();
   save.onclick = () => busy(save, async () => {
     err.clear();
-    const body = { name: name.value, start_time: start.value, end_time: end.value, break_minutes: Number(brk.value), role_id: role.value ? Number(role.value) : null, color: v.color, notes: notes.value, days: v.days, staff: v.staff };
+    const body = { name: name.value, start_time: start.value, end_time: end.value, break_minutes: Number(brk.value), role_id: role.value ? Number(role.value) : null, color: v.color, notes: notes.value, days: v.days, staff: v.staff, priority: v.priority };
     try {
       if (editing) await api(`/b/${bizId}/templates/${template.id}`, { method: 'PATCH', body });
       else await api(`/b/${bizId}/templates`, { method: 'POST', body });

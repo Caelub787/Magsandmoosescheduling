@@ -449,15 +449,25 @@ async function templateInput(req) {
   if (req.body.start_time === req.body.end_time) throw bad('Start and end time can’t be the same.');
   const brk = Math.min(Math.max(Number.parseInt(req.body.break_minutes, 10) || 0, 0), 480);
   const staff = Math.min(Math.max(Number.parseInt(req.body.staff, 10) || 1, 1), 50);
-  return [name, req.body.start_time, req.body.end_time, brk, await checkRole(req.biz.id, intOrNull(req.body.role_id)), color(req.body.color), str(req.body.notes, 300), weekdays(req.body.days), staff];
+  return [name, req.body.start_time, req.body.end_time, brk, await checkRole(req.biz.id, intOrNull(req.body.role_id)), color(req.body.color), str(req.body.notes, 300), weekdays(req.body.days), staff, await priorityInput(req)];
+}
+
+// People who get first pick of a template, in order. Leaving it out keeps what's there.
+async function priorityInput(req) {
+  if (!Array.isArray(req.body.priority)) return null;
+  const ids = [...new Set(req.body.priority.map(Number).filter(Number.isInteger))].slice(0, 50);
+  if (!ids.length) return [];
+  const rows = await q('SELECT id FROM members WHERE business_id = $1 AND id = ANY($2::int[])', [req.biz.id, ids]);
+  const ok = new Set(rows.map((r) => r.id));
+  return ids.filter((id) => ok.has(id));
 }
 
 api.post('/b/:bid/templates', async (req, res) => {
   requireManager(req);
   const v = await templateInput(req);
   const template = await one(
-    `INSERT INTO templates (business_id, name, start_time, end_time, break_minutes, role_id, color, notes, days, staff)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+    `INSERT INTO templates (business_id, name, start_time, end_time, break_minutes, role_id, color, notes, days, staff, priority)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11::int[], '{}')) RETURNING *`,
     [req.biz.id, ...v]
   );
   res.json({ template });
@@ -468,8 +478,8 @@ api.patch('/b/:bid/templates/:id', async (req, res) => {
   const v = await templateInput(req);
   const template = await one(
     `UPDATE templates SET name = $1, start_time = $2, end_time = $3, break_minutes = $4, role_id = $5, color = $6, notes = $7,
-            days = $8, staff = $9
-      WHERE id = $10 AND business_id = $11 RETURNING *`,
+            days = $8, staff = $9, priority = COALESCE($10::int[], priority)
+      WHERE id = $11 AND business_id = $12 RETURNING *`,
     [...v, req.params.id, req.biz.id]
   );
   if (!template) throw new HttpError(404, 'Template not found.');
@@ -654,7 +664,8 @@ api.get('/b/:bid/shifts', async (req, res) => {
     w.changed = changes.filter((c) => c.week_start === w.week_start).map((c) => c.member_id);
     w.changes = w.changed.length;
   }
-  res.json({ shifts, posted, weeks });
+  const skips = await q('SELECT template_id, day, count FROM open_skips WHERE business_id = $1 AND day BETWEEN $2 AND $3', [req.biz.id, from, to]);
+  res.json({ shifts, posted, weeks, skips });
 });
 
 async function shiftInput(req, existing) {
@@ -987,9 +998,30 @@ api.post('/b/:bid/weeks/:start/autofill', async (req, res) => {
         await t.q('UPDATE templates SET days = $1, staff = $2 WHERE id = $3 AND business_id = $4', [weekdays(x.days), staff, x.id, req.biz.id]);
       }
     }
-    return fillWeek(t, req.biz.id, start, { replace: req.body.replace === true, memberIds });
+    return fillWeek(t, req.biz.id, start, { replace: req.body.replace === true, memberIds, fillAnyway: req.body.fill_anyway === true });
   });
   res.json(result);
+});
+
+// An open template shift isn't needed on this day (or bring them all back for the week).
+api.post('/b/:bid/weeks/:start/skip', async (req, res) => {
+  requireManager(req);
+  const day = checkDate(req.body.day);
+  const tpl = await one('SELECT id FROM templates WHERE id = $1 AND business_id = $2', [intOrNull(req.body.template_id), req.biz.id]);
+  if (!tpl) throw new HttpError(404, 'Template not found.');
+  await q(
+    `INSERT INTO open_skips (business_id, template_id, day, count) VALUES ($1, $2, $3, 1)
+     ON CONFLICT (template_id, day) DO UPDATE SET count = open_skips.count + 1`,
+    [req.biz.id, tpl.id, day]
+  );
+  res.json({ ok: true });
+});
+
+api.post('/b/:bid/weeks/:start/unskip', async (req, res) => {
+  requireManager(req);
+  const start = checkDate(req.params.start);
+  const r = await q('DELETE FROM open_skips WHERE business_id = $1 AND day >= $2 AND day < $3 RETURNING 1', [req.biz.id, start, addDays(start, 7)]);
+  res.json({ restored: r.length });
 });
 
 // Throw away edits made since the last publish, putting the working copy back to what the team sees.

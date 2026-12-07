@@ -193,3 +193,16 @@ CREATE TABLE IF NOT EXISTS approved_emails (
   name        TEXT NOT NULL DEFAULT '',
   added_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- People who get first pick of a template's shifts when filling the week (in order).
+ALTER TABLE templates ADD COLUMN IF NOT EXISTS priority INTEGER[] NOT NULL DEFAULT '{}';
+
+-- Open template shifts the manager said aren't needed on a given day.
+CREATE TABLE IF NOT EXISTS open_skips (
+  business_id INTEGER NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  template_id INTEGER NOT NULL REFERENCES templates(id) ON DELETE CASCADE,
+  day         DATE NOT NULL,
+  count       INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (template_id, day)
+);
+CREATE INDEX IF NOT EXISTS open_skips_biz_day_idx ON open_skips(business_id, day);

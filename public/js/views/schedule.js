@@ -4,7 +4,7 @@ import {
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, DAY_SHORT,
 } from '../lib.js';
 import { applyTemplateSheet } from './templates.js';
-import { dayNotes } from '../rules.js';
+import { dayNotes, openSlots } from '../rules.js';
 
 const narrow = () => matchMedia('(max-width: 860px)').matches;
 
@@ -24,11 +24,11 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     dir: 0,
     bannerKind: null,
     loadNo: 0,
-    showAvail: localStorage.getItem('showAvail') !== '0',
+    skips: [],
   };
   s.day = today >= s.week && today < addDays(s.week, 7) ? today : s.week;
 
-  const weekLabel = h('div.label');
+  const weekLabel = h('div.label', { title: 'Back to this week', onclick: () => goToWeek(weekStartOf(today, ws)) });
   const banner = h('div');
   const body = h('div');
 
@@ -39,6 +39,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   const useData = (data) => {
     s.shifts = data.shifts;
     s.posted = data.posted || [];
+    s.skips = data.skips || [];
     s.weekInfo = data.weeks.find((w) => w.week_start === s.week) || null;
   };
   // Quietly fetch the weeks on either side, so the arrows feel instant.
@@ -182,7 +183,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   /* ---------- availability hints ---------- */
   function availNotes(memberId, day) {
-    if (!manager || !s.showAvail) return null;
+    if (!manager) return null;
     const notes = dayNotes(memberId, day, availCtx());
     if (!notes.length) return null;
     return h('div.avail-notes', notes.map((n) => h(`div.avail.${n.kind}`, n.text)));
@@ -208,11 +209,38 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       level ? h('span.chip-flag', { 'aria-label': 'Problem with this shift' }, icon('alert')) : null,
     ];
     const style = { '--c': cvar(color), ...(s.seen.has(x.id) ? { animation: 'none' } : {}) };
-    return h('button.shift-chip', {
-      type: 'button', style, class: level ? `flag-${level}` : '',
+    const el = h('button.shift-chip', {
+      type: 'button', style, class: [level ? `flag-${level}` : '', x.id < 0 ? 'saving' : ''].join(' '),
       title: [...check.problems.map((p) => p.text), x.notes].filter(Boolean).join('\n'),
       onclick: () => (manager ? shiftEditor({ shift: x, shifts: s.shifts, onSaved: saved }) : shiftDetails(x)),
     }, content);
+    if (manager && x.id > 0) dnd.source(el, { kind: 'shift', shift: x });
+    return el;
+  }
+
+  /* ---------- open shifts (template spots nobody has yet) ---------- */
+  const anyDayTemplates = () => store.biz.templates.filter((t) => !(t.days || []).length);
+  const openFor = (ds) => openSlots({ templates: store.biz.templates, shifts: s.shifts, days: ds, skips: s.skips });
+
+  function openChip(o) {
+    const t = o.tpl;
+    const el = h('button.open-chip', {
+      type: 'button', style: { '--c': cvar(t.color) },
+      title: `${t.name}: nobody has this yet. Tap to pick someone, or drag it onto a person.`,
+      onclick: () => assignSheet(t, o.day, true),
+    }, h('div.t', fmtRange(t)), h('div.r.ellipsis', t.name), o.n > 1 ? h('span.open-n', `×${o.n}`) : null);
+    dnd.source(el, { kind: 'open', tpl: t, day: o.day });
+    return el;
+  }
+
+  // Templates that don't have set days: drag them onto any day, or tap to pick a day and person.
+  function tplPill(t, day) {
+    const el = h('button.tpl-pill', {
+      type: 'button', style: { '--c': cvar(t.color) }, title: `${t.name}, ${fmtRange(t)}`,
+      onclick: () => (day ? assignSheet(t, day, false) : shiftEditor({ template: t, day: s.day || s.week, shifts: s.shifts, onSaved: saved })),
+    }, h('span.sw'), t.name);
+    dnd.source(el, { kind: 'tpl', tpl: t });
+    return el;
   }
 
   function weekGrid() {
@@ -239,7 +267,10 @@ export async function scheduleView({ query, onCleanup, onLive }) {
             hoursLine(m, mine, hrs)))),
         ds.map((d) => {
           const cell = byCell.get(`${m.id}|${d}`) || [];
-          return h('td.cell', { class: [d === today ? 'today' : '', manager ? 'editable' : ''].join(' ') },
+          return h('td.cell', {
+            class: [d === today ? 'today' : '', manager ? 'editable' : ''].join(' '),
+            ...(manager ? { 'data-drop': 'cell', 'data-member': m.id, 'data-day': d } : {}),
+          },
             cell.map(chip),
             availNotes(m.id, d),
             manager ? h(`button.add${cell.length ? '.small' : ''}`, {
@@ -256,7 +287,21 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         return h('td', list2.length ? `${new Set(list2.map((x) => x.member_id)).size} on · ${Number(hrs.toFixed(1))}h` : '–');
       }));
 
-    return h('div.card.flush.week-grid', h('table', h('thead', head), h('tbody', rows), manager ? h('tfoot', foot) : null));
+    let openRow = null;
+    if (manager && store.biz.templates.length) {
+      const opens = openFor(ds);
+      const total = opens.reduce((a, o) => a + o.n, 0);
+      const any = anyDayTemplates();
+      openRow = h('tr.open-row',
+        h('td.person', h('div.open-h',
+          h('div.name', 'Open shifts'),
+          h('div.hrs', total ? `${total} not taken yet` : 'Everything’s taken'),
+          any.length ? h('div.any-day', any.map((t) => tplPill(t))) : null)),
+        ds.map((d) => h('td.cell.open-cell', { class: d === today ? 'today' : '', 'data-drop': 'open', 'data-day': d },
+          opens.filter((o) => o.day === d).map(openChip))));
+    }
+
+    return h('div.card.flush.week-grid', h('table', h('thead', head), h('tbody', openRow, rows), manager ? h('tfoot', foot) : null));
   }
 
   /* ---------- phone day view ---------- */
@@ -312,7 +357,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const off = list.filter((m) => !working.includes(m));
     const row = (m) => {
       const mine = s.shifts.filter((x) => x.member_id === m.id && x.day === s.day);
-      return h('div.person-row', avatar(m),
+      return h('div.person-row', manager ? { 'data-drop': 'cell', 'data-member': m.id, 'data-day': s.day } : {}, avatar(m),
         h('div.shifts',
           h('div.bold', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : '',
             changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
@@ -322,9 +367,23 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         manager && !mine.length ? h('button.btn.icon.soft.sm', { type: 'button', 'aria-label': `Add shift for ${m.name}`, onclick: () => shiftEditor({ memberId: m.id, day: s.day, shifts: s.shifts, onSaved: saved }) }, icon('plus')) : null);
     };
 
+    let openBox = null;
+    if (manager && store.biz.templates.length) {
+      const opens = openFor([s.day]);
+      const total = opens.reduce((a, o) => a + o.n, 0);
+      const any = anyDayTemplates();
+      openBox = h('div.open-box', { class: total ? '' : 'calm', 'data-drop': 'open', 'data-day': s.day },
+        total ? h('div.row.between', h('div.bold.small', 'Open shifts'), h('span.tiny.muted.bold', `${total} not taken`))
+          : h('div.small.muted.bold', { style: { marginRight: '4px' } }, 'Open shifts: all taken'),
+        opens.length ? h('div.open-list', opens.map(openChip)) : null,
+        any.length ? h('div.any-day', any.map((t) => tplPill(t, s.day))) : null,
+        total ? h('div.tiny.muted', 'Tap to pick someone, or hold and drag onto a person.') : null);
+    }
+
     return h('div.card.flush.day-list',
-      h('div', { style: { padding: '14px 16px 4px' } }, h('div.bold', fmtDate(s.day, 'long')),
-        h('div.small.muted', working.length ? `${working.length} working` : 'Nobody is scheduled')),
+      h('div.row.between', { style: { padding: '14px 16px 4px', gap: '8px' } }, h('div.bold', fmtDate(s.day, 'long')),
+        h('div.small.muted.bold', working.length ? `${working.length} working` : 'Nobody on yet')),
+      openBox,
       working.map(row),
       off.length && working.length ? h('div.tiny.muted.bold', { style: { padding: '12px 16px 0', letterSpacing: '.05em' } }, 'NOT WORKING') : null,
       off.map(row));
@@ -422,6 +481,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       { icon: 'layers', label: 'Use a template', onClick: () => applyTemplateSheet({ from: s.week, to: addDays(s.week, 6), onDone: reload }) },
       { icon: 'wand', label: 'Fill the week', onClick: fillWeekSheet },
       { icon: 'copy', label: 'Copy last week', onClick: copyLastWeek },
+      s.skips.length ? { icon: 'refresh', label: 'Bring back removed open shifts', onClick: unskip } : null,
       s.weekInfo && Number(s.weekInfo.changes) ? { icon: 'undo', label: 'Undo unpublished changes', onClick: discard } : null,
       s.weekInfo && !Number(s.weekInfo.changes) ? { icon: 'send', label: 'Email everyone again', onClick: () => resendAll() } : null,
       s.weekInfo ? { icon: 'eyeoff', label: 'Unpublish this week', onClick: unpublish } : null,
@@ -476,6 +536,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const people = new Set(b.members.filter((m) => m.access !== 'owner' && m.pref_hours !== 0).map((m) => m.id));
     if (!people.size) b.members.forEach((m) => people.add(m.id));
     let replace = false;
+    let fillAnyway = false;
     const err = errorBox();
     const count = h('div.form-note');
     const updateCount = () => {
@@ -507,12 +568,15 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const sh = sheet({
       title: `Fill ${fmtWeek(s.week)}`,
       body: h('div.stack',
-        h('p', { style: { color: 'var(--ink-2)' } }, 'Pick which days each shift runs and how many people it needs. We’ll hand them out based on when people can work, the hours they asked for, and any regular shifts you set on the Team page. Nothing is published until you say so.'),
+        h('p', { style: { color: 'var(--ink-2)' } }, 'Pick which days each shift runs and how many people it needs. We’ll make sure nobody gets a shift when they can’t work, cover as many shifts as possible, then go by priority people, what people like and the hours they asked for. Nothing is published until you say so.'),
         err,
         h('div.field', h('div.row.between', h('div.label', 'Shifts'), h('div.label', 'People')), rows),
         h('div.field', h('div.label', 'Who can get shifts'), who),
         h('div.setting-row', h('div', h('div.bold', 'Start over'), h('div.small.muted', 'Off keeps the shifts already on this week and fills in around them.')),
           toggle(false, (x) => { replace = x; }, 'Start over')),
+        h('div.setting-row', h('div', h('div.bold', 'Fill shifts nobody is free for'),
+          h('div.small.muted', 'Off leaves them in Open shifts at the top so you can decide. On gives them to the best fit anyway and marks them.')),
+          toggle(false, (x) => { fillAnyway = x; }, 'Fill shifts nobody is free for')),
         count),
       foot: [cancel, go2],
     });
@@ -523,7 +587,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       if (!people.size) { err.show('Pick at least one person.'); return; }
       try {
         const res = await api(`/b/${biz.id}/weeks/${s.week}/autofill`, {
-          method: 'POST', body: { templates: plan, member_ids: [...people], replace },
+          method: 'POST', body: { templates: plan, member_ids: [...people], replace, fill_anyway: fillAnyway },
         });
         sh.close();
         await loadBusiness(biz.id);
@@ -536,7 +600,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   function fillResult(r) {
     const lines = [];
     if (r.flagged) lines.push(h('p', `${r.flagged} shift${r.flagged === 1 ? '' : 's'} had nobody free, so ${r.flagged === 1 ? 'it went' : 'they went'} to the best fit and ${r.flagged === 1 ? 'is' : 'are'} marked with a red flag. Tap ${r.flagged === 1 ? 'it' : 'them'} to change.`));
-    if (r.unfilled) lines.push(h('p', `${r.unfilled} shift${r.unfilled === 1 ? '' : 's'} couldn’t go to anyone because everyone was already working then.`));
+    if (r.open) lines.push(h('div.warn-box.warn', icon('alert'), h('div.grow', `${r.open} shift${r.open === 1 ? '' : 's'} had nobody free, so ${r.open === 1 ? 'it’s' : 'they’re'} waiting in Open shifts at the top. Tap ${r.open === 1 ? 'it' : 'one'} to pick who comes in, or drag ${r.open === 1 ? 'it' : 'them'} onto someone.`)));
     if (r.regularSkipped) lines.push(h('p', `${r.regularSkipped} regular shift${r.regularSkipped === 1 ? ' was' : 's were'} skipped because the person can’t work that day.`));
     const done = h('button.btn.primary', { type: 'button' }, 'Looks good');
     const sh = sheet({
@@ -549,19 +613,144 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     done.onclick = () => sh.close();
   }
 
-  /* ---------- layout ---------- */
-  const availBtn = h('button.btn.sm', {
-    type: 'button', 'aria-pressed': String(s.showAvail), title: 'Show when people can and can’t work',
-    onclick: () => {
-      s.showAvail = !s.showAvail;
-      localStorage.setItem('showAvail', s.showAvail ? '1' : '0');
-      availBtn.setAttribute('aria-pressed', String(s.showAvail));
-      availBtn.classList.toggle('on', s.showAvail);
-      s.fade = true;
+  /* ---------- open shifts: pick someone, drag and drop ---------- */
+  const fromTemplate = (t, memberId, day) => ({
+    member_id: memberId, day, start_time: t.start_time, end_time: t.end_time, break_minutes: t.break_minutes,
+    role_id: t.role_id ?? memberById(memberId)?.role_id ?? null, template_id: t.id, notes: t.notes || '',
+  });
+
+  // Check availability first. If they can't work then, ask before going ahead.
+  async function okFor(next) {
+    const m = memberById(next.member_id);
+    const bad = shiftCheck(next, s.shifts).problems.filter((p) => p.level === 'bad');
+    if (!bad.length) return true;
+    return confirmDialog({
+      title: `${m?.name.split(' ')[0] || 'They'} can’t work then`,
+      text: `${bad.map((p) => p.text).join(' ')} You can still give it to them. It’ll be marked so you can sort it out later.`,
+      ok: 'Give it to them anyway',
+    });
+  }
+
+  // Show it right away, then save. If saving fails, put things back.
+  async function placeShift(next, { moving } = {}) {
+    const temp = { ...next, id: moving ? next.id : -Date.now() };
+    s.shifts = [...s.shifts.filter((x) => x.id !== temp.id), temp];
+    s.seen.delete(temp.id);
+    s.dir = 0;
+    draw();
+    try {
+      const res = moving
+        ? await api(`/b/${biz.id}/shifts/${next.id}`, { method: 'PATCH', body: { member_id: next.member_id, day: next.day } })
+        : await api(`/b/${biz.id}/shifts`, { method: 'POST', body: next });
+      s.shifts = s.shifts.filter((x) => x.id !== temp.id);
+      saved({ action: moving ? 'update' : 'add', shift: res.shift });
+      return true;
+    } catch (err) {
+      toast(err.message, { error: true });
+      cache.clear();
+      reload().catch(() => {});
+      return false;
+    }
+  }
+
+  async function onDrop(p, target) {
+    if (target.drop === 'open') {
+      const x = p.shift;
+      s.shifts = s.shifts.filter((y) => y.id !== x.id);
       draw();
-    },
-  }, icon('eye'), h('span.hide-sm', 'Availability'));
-  availBtn.classList.toggle('on', s.showAvail);
+      try {
+        await api(`/b/${biz.id}/shifts/${x.id}`, { method: 'DELETE' });
+        const nm = memberById(x.member_id)?.name.split(' ')[0];
+        toast(nm ? `${nm}’s shift is open again` : 'That shift is open again');
+        saved({ action: 'delete', id: x.id });
+      } catch (err) { toast(err.message, { error: true }); reload().catch(() => {}); }
+      return;
+    }
+    const memberId = Number(target.member);
+    const day = target.day;
+    const next = p.kind === 'shift' ? { ...p.shift, member_id: memberId, day } : fromTemplate(p.tpl, memberId, day);
+    if (!await okFor(next)) return;
+    const ok = await placeShift(next, { moving: p.kind === 'shift' });
+    if (ok && p.kind !== 'shift') toast(`${p.tpl.name} given to ${memberById(memberId)?.name.split(' ')[0]}`);
+  }
+
+  // Which drops make sense: shifts go to people, template shifts can go back to open.
+  function canDrop(p, t) {
+    if (t.drop === 'open') return p.kind === 'shift' && Boolean(p.shift.template_id);
+    if (p.kind === 'shift') return !(Number(t.member) === p.shift.member_id && t.day === p.shift.day);
+    return true;
+  }
+
+  const dnd = dragDrop({ canDrop, onDrop });
+  onCleanup(() => dnd.stop());
+
+  // Pick who takes an open shift, with who's free at the top.
+  function assignSheet(t, day, isOpen) {
+    const pr = t.priority || [];
+    const people = store.biz.members.map((m) => {
+      const next = fromTemplate(t, m.id, day);
+      const c = shiftCheck(next, s.shifts);
+      const bad = c.problems.find((x) => x.level === 'bad');
+      const warn = c.problems.find((x) => x.level === 'warn');
+      const rank = pr.indexOf(m.id);
+      const hrs = s.shifts.filter((x) => x.member_id === m.id).reduce((a, x) => a + shiftHours(x), 0);
+      const sort = (bad ? 1000 : 0) + (warn ? 500 : 0) - (rank >= 0 ? 100 - rank : 0) - (c.likes ? 20 : 0) + hrs / 100;
+      return { m, next, bad, warn, rank, likes: c.likes, hrs, sort };
+    }).sort((a, b) => a.sort - b.sort);
+
+    const pick = async (x) => {
+      sh.close();
+      if (!await okFor(x.next)) return;
+      if (await placeShift(x.next)) toast(`${t.name} given to ${x.m.name.split(' ')[0]}`);
+    };
+    const list = h('div.pick-list', people.map((x) => {
+      const want = x.m.pref_hours != null ? ` / ${x.m.pref_hours}` : '';
+      return h('button.pick-row', { type: 'button', class: x.bad ? 'no' : x.warn ? 'maybe' : '', onclick: () => pick(x) },
+        avatar(x.m, 'sm'),
+        h('div.grow',
+          h('div.row', { style: { gap: '6px' } }, h('span.bold.ellipsis', x.m.name),
+            x.rank >= 0 ? h('span.tag.sun', icon('star'), 'Priority') : null,
+            x.likes && !x.bad ? h('span.tag.leaf', 'Likes this') : null),
+          h('div.small.muted.ellipsis', x.bad ? x.bad.text : x.warn ? x.warn.text : `Free · ${Number(x.hrs.toFixed(1))}${want} hrs this week`)),
+        h(`span.pick-dot${x.bad ? '.no' : x.warn ? '.maybe' : ''}`));
+    }));
+
+    const skip = isOpen ? h('button.btn.ghost.left', { type: 'button' }, 'Not needed this day') : null;
+    const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
+    const sh = sheet({
+      title: 'Who takes this shift?',
+      body: h('div.stack',
+        h('div.assign-head', { style: { '--c': cvar(t.color) } },
+          h('div.bold', t.name), h('div.small.muted', `${fmtDate(day, 'long')} · ${fmtRange(t)}`)),
+        list),
+      foot: [skip, cancel],
+    });
+    cancel.onclick = () => sh.close();
+    if (skip) {
+      skip.onclick = () => busy(skip, async () => {
+        try {
+          await api(`/b/${biz.id}/weeks/${s.week}/skip`, { method: 'POST', body: { template_id: t.id, day } });
+          sh.close();
+          s.skips = [...s.skips, { template_id: t.id, day, count: 1 }];
+          s.dir = 0;
+          draw();
+          toast('Removed for that day. You can bring it back from the ••• menu.');
+          cache.clear();
+        } catch (ex) { toast(ex.message, { error: true }); }
+      });
+    }
+  }
+
+  async function unskip() {
+    try {
+      await api(`/b/${biz.id}/weeks/${s.week}/unskip`, { method: 'POST', body: {} });
+      cache.clear();
+      await reload();
+      toast('Open shifts are back.');
+    } catch (err) { toast(err.message, { error: true }); }
+  }
+
+  /* ---------- layout ---------- */
   const todayBtn = h('button.btn.sm', { type: 'button', onclick: () => goToWeek(weekStartOf(today, ws)) }, 'Today');
   const nav = h('div.week-nav',
     h('button.btn.icon.sm', { type: 'button', 'aria-label': 'Previous week', onclick: () => changeWeek(-1) }, icon('left')),
@@ -571,9 +760,8 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   const actions = manager
     ? h('div.sched-actions',
-      availBtn,
       h('button.btn.sm', { type: 'button', onclick: () => fillWeekSheet() }, icon('wand'), h('span.hide-sm', 'Fill the week')),
-      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: saved }) }, icon('plus'), 'Add shift'),
+      h('button.btn.primary.sm', { type: 'button', onclick: () => shiftEditor({ day: s.day || s.week, shifts: s.shifts, onSaved: saved }) }, icon('plus'), h('span.lbl', 'Add shift')),
       h('button.btn.icon.sm', { type: 'button', 'aria-label': 'More options', onclick: (e) => more(e.currentTarget) }, icon('more')))
     : h('div.sched-actions', segmented([[false, 'Everyone'], [true, 'Just me']], s.onlyMe, (v) => {
       s.onlyMe = v;
@@ -589,8 +777,8 @@ export async function scheduleView({ query, onCleanup, onLive }) {
 
   await load();
 
-  return h('div',
-    h('div.page-head', h('div', h('h1', 'Schedule'), h('p', manager ? 'Tap any day to add a shift.' : 'Here’s who’s working and when.'))),
+  return h('div.page-wide',
+    h('div.page-head', h('div', h('h1', 'Schedule'), h('p', manager ? 'Drag shifts around, or tap any day to add one.' : 'Here’s who’s working and when.'))),
     h('div.sched-bar', nav, actions),
     banner,
     body);
@@ -614,7 +802,7 @@ export function shiftDetails(x) {
 
 /* ---------- Add / edit a shift ---------- */
 
-export function shiftEditor({ shift, memberId, day, shifts = [], onSaved }) {
+export function shiftEditor({ shift, memberId, day, template, shifts = [], onSaved }) {
   const biz = store.biz.business;
   const editing = Boolean(shift);
   const v = {
@@ -624,9 +812,13 @@ export function shiftEditor({ shift, memberId, day, shifts = [], onSaved }) {
     end_time: shift?.end_time ?? '17:00',
     break_minutes: shift?.break_minutes ?? 0,
     role_id: shift?.role_id ?? (memberId ? memberById(memberId)?.role_id : null) ?? null,
-    template_id: shift?.template_id ?? null,
+    template_id: shift?.template_id ?? template?.id ?? null,
     notes: shift?.notes ?? '',
   };
+  if (template && !shift) {
+    Object.assign(v, { start_time: template.start_time, end_time: template.end_time, break_minutes: template.break_minutes, notes: template.notes || '' });
+    if (template.role_id) v.role_id = template.role_id;
+  }
   const err = errorBox();
 
   const who = h('select.select', { onchange: (e) => { v.member_id = Number(e.target.value) || null; check(); } },
@@ -754,4 +946,118 @@ export function shiftEditor({ shift, memberId, day, shifts = [], onSaved }) {
       } catch (ex) { err.show(ex.message); }
     });
   }
+}
+
+/* ---------- Drag and drop that works with a mouse and with a finger ---------- */
+// Mouse: just drag. Touch: press and hold for a moment, then drag (so normal scrolling still works).
+function dragDrop({ canDrop, onDrop }) {
+  let drag = null;
+  let raf = 0;
+
+  const targetAt = (x, y) => {
+    // Look under anything floating on top (like a toast) for the spot being dropped on.
+    for (const hit of document.elementsFromPoint(x, y)) {
+      const el = hit.closest('[data-drop]');
+      if (el) return canDrop(drag.payload, el.dataset) ? el : null;
+    }
+    return null;
+  };
+  const mark = (el) => {
+    if (drag.target === el) return;
+    drag.target?.classList.remove('drop-on');
+    drag.target = el;
+    el?.classList.add('drop-on');
+  };
+  const tick = () => {
+    if (!drag) return;
+    const y = drag.y;
+    const edge = 90;
+    let dy = 0;
+    if (y < edge) dy = -Math.ceil((edge - y) / 6);
+    else if (y > innerHeight - edge) dy = Math.ceil((y - (innerHeight - edge)) / 6);
+    if (dy) { scrollBy(0, dy); mark(targetAt(drag.x, drag.y)); }
+    raf = requestAnimationFrame(tick);
+  };
+
+  function begin(st) {
+    const r = st.el.getBoundingClientRect();
+    const ghost = st.el.cloneNode(true);
+    ghost.classList.add('drag-ghost');
+    Object.assign(ghost.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    document.body.append(ghost);
+    st.el.classList.add('drag-src');
+    document.body.classList.add('dragging');
+    navigator.vibrate?.(12);
+    drag = { ...st, ghost, rect: r, target: null, x: st.x, y: st.y };
+    st.started = true;
+    raf = requestAnimationFrame(tick);
+  }
+
+  function move(x, y) {
+    drag.x = x;
+    drag.y = y;
+    drag.ghost.style.transform = `translate(${x - drag.startX}px, ${y - drag.startY}px) scale(1.05) rotate(-1.5deg)`;
+    mark(targetAt(x, y));
+  }
+
+  function end(drop) {
+    const d = drag;
+    drag = null;
+    cancelAnimationFrame(raf);
+    document.body.classList.remove('dragging');
+    d.el.classList.remove('drag-src');
+    d.target?.classList.remove('drop-on');
+    // A drag shouldn't also count as a tap.
+    const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
+    window.addEventListener('click', eat, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', eat, { capture: true }), 120);
+    if (drop && d.target) {
+      d.ghost.animate([{ opacity: 1 }, { opacity: 0, transform: `${d.ghost.style.transform} scale(.9)` }], { duration: 160, easing: 'ease-out' })
+        .finished.then(() => d.ghost.remove(), () => d.ghost.remove());
+      onDrop(d.payload, { ...d.target.dataset });
+    } else {
+      d.ghost.animate([{ transform: d.ghost.style.transform }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
+        .finished.then(() => d.ghost.remove(), () => d.ghost.remove());
+    }
+  }
+
+  function source(el, payload) {
+    el.classList.add('draggable');
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || drag) return;
+      const touch = e.pointerType !== 'mouse';
+      const st = { el, payload, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, id: e.pointerId, started: false };
+      let timer = 0;
+      const stopAll = () => {
+        clearTimeout(timer);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onCancel);
+      };
+      const onMove = (ev) => {
+        if (ev.pointerId !== st.id) return;
+        if (!st.started) {
+          const dist = Math.hypot(ev.clientX - st.startX, ev.clientY - st.startY);
+          if (touch) { if (dist > 10) stopAll(); return; }
+          if (dist < 6) return;
+          begin(st);
+        }
+        move(ev.clientX, ev.clientY);
+      };
+      const onUp = (ev) => { if (ev.pointerId !== st.id) return; stopAll(); if (st.started) end(true); };
+      const onCancel = () => { stopAll(); if (st.started) end(false); };
+      if (touch) timer = setTimeout(() => { begin(st); move(st.x, st.y); }, 300);
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onCancel);
+    });
+    // Once a touch drag starts, the page shouldn't scroll under the finger.
+    el.addEventListener('touchmove', (e) => { if (drag) e.preventDefault(); }, { passive: false });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  return {
+    source,
+    stop: () => { if (drag) end(false); },
+  };
 }
