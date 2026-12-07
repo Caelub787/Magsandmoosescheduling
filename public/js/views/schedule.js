@@ -568,7 +568,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const sh = sheet({
       title: `Fill ${fmtWeek(s.week)}`,
       body: h('div.stack',
-        h('p', { style: { color: 'var(--ink-2)' } }, 'Pick which days each shift runs and how many people it needs. We’ll make sure nobody gets a shift when they can’t work, cover as many shifts as possible, then go by priority people, what people like and the hours they asked for. Nothing is published until you say so.'),
+        h('p', { style: { color: 'var(--ink-2)' } }, 'Pick which days each shift runs and how many people it needs. We’ll make sure nobody gets a shift when they’re unavailable, cover as many shifts as possible, then go by priority people, what people like and the hours they asked for. Nothing is published until you say so.'),
         err,
         h('div.field', h('div.row.between', h('div.label', 'Shifts'), h('div.label', 'People')), rows),
         h('div.field', h('div.label', 'Who can get shifts'), who),
@@ -601,7 +601,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const lines = [];
     if (r.flagged) lines.push(h('p', `${r.flagged} shift${r.flagged === 1 ? '' : 's'} had nobody free, so ${r.flagged === 1 ? 'it went' : 'they went'} to the best fit and ${r.flagged === 1 ? 'is' : 'are'} marked with a red flag. Tap ${r.flagged === 1 ? 'it' : 'them'} to change.`));
     if (r.open) lines.push(h('div.warn-box.warn', icon('alert'), h('div.grow', `${r.open} shift${r.open === 1 ? '' : 's'} had nobody free, so ${r.open === 1 ? 'it’s' : 'they’re'} waiting in Open shifts at the top. Tap ${r.open === 1 ? 'it' : 'one'} to pick who comes in, or drag ${r.open === 1 ? 'it' : 'them'} onto someone.`)));
-    if (r.regularSkipped) lines.push(h('p', `${r.regularSkipped} regular shift${r.regularSkipped === 1 ? ' was' : 's were'} skipped because the person can’t work that day.`));
+    if (r.regularSkipped) lines.push(h('p', `${r.regularSkipped} regular shift${r.regularSkipped === 1 ? ' was' : 's were'} skipped because the person is unavailable that day.`));
     const done = h('button.btn.primary', { type: 'button' }, 'Looks good');
     const sh = sheet({
       title: r.created ? `Added ${r.created} shift${r.created === 1 ? '' : 's'}` : 'Nothing to add',
@@ -625,7 +625,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const bad = shiftCheck(next, s.shifts).problems.filter((p) => p.level === 'bad');
     if (!bad.length) return true;
     return confirmDialog({
-      title: `${m?.name.split(' ')[0] || 'They'} can’t work then`,
+      title: `${m?.name.split(' ')[0] || 'They'} ${m ? 'is' : 'are'} unavailable then`,
       text: `${bad.map((p) => p.text).join(' ')} You can still give it to them. It’ll be marked so you can sort it out later.`,
       ok: 'Give it to them anyway',
     });
@@ -710,7 +710,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
         h('div.grow',
           h('div.row', { style: { gap: '6px' } }, h('span.bold.ellipsis', x.m.name),
             x.rank >= 0 ? h('span.tag.sun', icon('star'), 'Priority') : null,
-            x.likes && !x.bad ? h('span.tag.leaf', 'Likes this') : null),
+            x.likes && !x.bad ? h('span.tag.leaf', 'Prefers this') : null),
           h('div.small.muted.ellipsis', x.bad ? x.bad.text : x.warn ? x.warn.text : `Free · ${Number(x.hrs.toFixed(1))}${want} hrs this week`)),
         h(`span.pick-dot${x.bad ? '.no' : x.warn ? '.maybe' : ''}`));
     }));
@@ -855,7 +855,7 @@ export function shiftEditor({ shift, memberId, day, template, shifts = [], onSav
       const m = memberById(Number(o.value));
       if (!m) continue;
       const c = shiftCheck({ ...base, member_id: m.id }, shifts);
-      const note = c.problems.some((p) => p.level === 'bad') ? ' · can’t work then' : c.problems.length ? ' · asked for time off' : c.likes ? ' · likes this shift' : '';
+      const note = c.problems.some((p) => p.level === 'bad') ? ' · unavailable then' : c.problems.length ? ' · asked for time off' : c.likes ? ' · prefers this shift' : '';
       o.textContent = m.name + note;
     }
     const id = Number(who.value);

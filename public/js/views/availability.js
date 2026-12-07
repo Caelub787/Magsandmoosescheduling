@@ -49,8 +49,8 @@ export async function availabilityView({ refresh, onLive }) {
       h('div.label', 'Just once'),
       h('div.avail-chips', oneTime.map((r) => ruleChip(r, () => availabilityEditor({ rule: r, onSaved: reload }), true)))) : null,
     h('div.row.wrap', { style: { marginTop: '16px', gap: '8px' } },
-      h('button.btn.soft.sm', { type: 'button', onclick: () => availabilityEditor({ kind: 'off', onSaved: reload }) }, icon('ban'), 'Add a time I can’t work'),
-      h('button.btn.soft.sm', { type: 'button', onclick: () => availabilityEditor({ kind: 'prefer', onSaved: reload }) }, icon('heart'), 'Add a shift I’d like')));
+      h('button.btn.soft.sm', { type: 'button', onclick: () => availabilityEditor({ kind: 'off', onSaved: reload }) }, icon('ban'), 'Add a time I’m unavailable'),
+      h('button.btn.soft.sm', { type: 'button', onclick: () => availabilityEditor({ kind: 'prefer', onSaved: reload }) }, icon('heart'), 'Add a time I prefer')));
 
   /* Hours */
   const hoursIn = h('input.input', { type: 'number', inputmode: 'numeric', min: 0, max: 100, placeholder: 'Any', value: me.pref_hours ?? '', style: { width: '110px', textAlign: 'center', fontWeight: '800', fontSize: '18px' } });
@@ -115,8 +115,8 @@ export function ruleChip(r, onClick, withDate = false) {
   const tpl = r.template_id ? tplName(r.template_id) : null;
   const hours = r.start_time ? `${time12(r.start_time)} – ${time12(r.end_time)}` : null;
   const text = off
-    ? (tpl ? `Can’t do ${tpl}` : hours ? `Can’t work ${hours}` : 'Can’t work all day')
-    : (tpl ? `Likes ${tpl}` : hours ? `Likes ${hours}` : 'Wants to work');
+    ? (tpl ? `Unavailable ${tpl}` : hours ? `Unavailable ${hours}` : 'Unavailable All Day')
+    : (tpl ? `Prefers ${tpl}` : hours ? `Prefers ${hours}` : 'Prefers All Day');
   return h(`button.avail-chip.${off ? 'off' : 'like'}`, { type: 'button', onclick: onClick },
     icon(off ? 'ban' : 'heart'),
     h('span', `${withDate ? `${dateLabel(r.on_date)} · ` : ''}${text}`));
@@ -169,12 +169,12 @@ export function availabilityEditor({ rule, kind = 'off', memberId, onSaved }) {
   const del = editing ? h('button.btn.danger.left', { type: 'button' }, icon('trash'), 'Delete') : null;
 
   const s = sheet({
-    title: editing ? 'Change this time' : v.kind === 'off' ? 'A time you can’t work' : 'A shift you’d like',
+    title: editing ? 'Change this time' : v.kind === 'off' ? 'A time you’re unavailable' : 'A time you prefer',
     body: h('div.stack',
       err,
       forName ? h('p.form-note', `You’re changing ${forName}’s availability.`) : null,
       h('div.field', h('div.label', 'This is a time'),
-        segmented([['off', 'I can’t work'], ['prefer', 'I’d like to work']], v.kind, (x) => { v.kind = x; drawTime(); })),
+        segmented([['off', 'Unavailable'], ['prefer', 'Prefer to work']], v.kind, (x) => { v.kind = x; drawTime(); })),
       h('div.field', h('div.label', 'When'),
         segmented([['weekly', 'Every week'], ['once', 'Just one day']], v.repeat, (x) => { v.repeat = x; drawWhen(); }),
         h('div', { style: { marginTop: '10px' } }, whenBox)),

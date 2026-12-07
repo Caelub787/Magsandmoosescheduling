@@ -74,7 +74,7 @@ export function checkShift(shift, { availability = [], timeoff = [], shifts = []
   for (const r of availability) {
     if (r.member_id !== shift.member_id || !ruleHits(r, shift)) continue;
     if (r.kind === 'prefer') { likes = true; continue; }
-    problems.push({ level: 'bad', text: `${first} can’t work ${whenText(r, tplName(r.template_id))}.` });
+    problems.push({ level: 'bad', text: `${first} is unavailable ${r.template_id && tplName(r.template_id) ? 'for ' : ''}${whenText(r, tplName(r.template_id))}.` });
   }
   for (const t of timeoff) {
     if (t.member_id !== shift.member_id || t.status === 'denied') continue;
@@ -104,8 +104,8 @@ export function dayNotes(memberId, day, { availability = [], timeoff = [], templ
     if (r.member_id !== memberId || !ruleOnDay(r, day)) continue;
     const tpl = r.template_id ? templates.find((x) => x.id === r.template_id)?.name : null;
     const hours = r.start_time ? `${time12(r.start_time)}–${time12(r.end_time)}` : null;
-    if (r.kind === 'prefer') out.push({ kind: 'like', text: tpl ? `Likes ${tpl}` : hours ? `Likes ${hours}` : 'Wants to work' });
-    else out.push({ kind: 'off', text: tpl ? `Can’t do ${tpl}` : hours ? `Can’t ${hours}` : 'Can’t work' });
+    if (r.kind === 'prefer') out.push({ kind: 'like', text: tpl ? `Prefers ${tpl}` : hours ? `Prefers ${hours}` : 'Prefers All Day' });
+    else out.push({ kind: 'off', text: tpl ? `Unavailable ${tpl}` : hours ? `Unavailable ${hours}` : 'Unavailable All Day' });
   }
   return out;
 }
