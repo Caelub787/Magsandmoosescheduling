@@ -61,7 +61,7 @@ export async function loadUser(req, res, next) {
     const token = readCookie(req, COOKIE);
     if (token) {
       const row = await one(
-        `SELECT u.id, u.email, u.name, u.email_notifications, s.expires_at
+        `SELECT u.id, u.email, u.name, u.email_notifications, u.push_notifications, s.expires_at
            FROM sessions s JOIN users u ON u.id = s.user_id
           WHERE s.token_hash = $1 AND s.expires_at > now()`,
         [sha256(token)]

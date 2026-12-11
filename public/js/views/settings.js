@@ -1,7 +1,9 @@
 import {
   h, icon, api, store, isManager, busy, errorBox, field, toggle, segmented, toast, avatar, confirmDialog, copyText,
   install, runInstall, signOut, go, browserZone,
+  sheet,
 } from '../lib.js';
+import { isApp, pushPermission, turnOnPush } from '../native.js';
 
 export async function settingsView({ onLive }) {
   // Never redraw this page on its own, so nothing you're typing gets wiped out.
@@ -46,7 +48,29 @@ export async function settingsView({ onLive }) {
           store.user = res.user;
           toast(on ? 'You’ll get schedule emails' : 'Schedule emails turned off');
         } catch (ex) { toast(ex.message, { error: true }); }
-      }, 'Email me my schedule')));
+      }, 'Email me my schedule')),
+    isApp ? pushRow() : null);
+
+  // Phone notifications, only in the iPhone app.
+  function pushRow() {
+    const note = h('div.small.muted', 'Schedule changes, time off answers and shift reminders.');
+    const row = h('div.setting-row', h('div', h('div.bold', 'Phone notifications'), note));
+    pushPermission().then((state) => {
+      if (state === 'denied') {
+        note.textContent = 'Turned off for this app in your iPhone’s Settings. Turn them on there first.';
+        return;
+      }
+      row.append(toggle(store.user.push_notifications !== false && state === 'granted', async (on) => {
+        try {
+          if (on && (await turnOnPush()) !== 'granted') { toast('Notifications are off in your iPhone’s Settings.', { error: true }); return; }
+          const res = await api('/me', { method: 'PATCH', body: { push_notifications: on } });
+          store.user = res.user;
+          toast(on ? 'Phone notifications on' : 'Phone notifications off');
+        } catch (ex) { toast(ex.message, { error: true }); }
+      }, 'Phone notifications'));
+    });
+    return row;
+  }
 
   /* Password */
   const wErr = errorBox();
@@ -78,7 +102,7 @@ export async function settingsView({ onLive }) {
         h('h3', 'Get the app'),
         h('p.small', { style: { color: 'var(--ink-2)' } }, 'Install it on your phone or computer so it opens like a regular app, right from your home screen.'),
         h('div', h('button.btn.primary.sm', { type: 'button', onclick: runInstall }, icon('download'), 'Install')))));
-  const syncInstall = () => installCard.classList.toggle('hide', !install.available);
+  const syncInstall = () => installCard.classList.toggle('hide', isApp || !install.available);
   install.listeners.add(syncInstall);
   syncInstall();
 
@@ -170,16 +194,65 @@ export async function settingsView({ onLive }) {
       h('div.grow', h('div.bold', 'Your availability'), h('div.small.muted', 'When you can work, hours you’d like and time off.')),
       h('span.muted', icon('right')))) : null;
 
+  // Plan and billing: the owner changes it, managers can see it.
+  const plan = biz.plan;
+  const planText = !plan ? '' : plan.kind === 'trial' ? `Free trial, ${plan.days_left} ${plan.days_left === 1 ? 'day' : 'days'} left`
+    : plan.kind === 'paid' ? 'Your plan is active' : plan.kind === 'free' ? 'Free for this business' : 'Pick a plan to keep going';
+  const planCard = manager && plan ? h('a.card.link-card', { href: '/billing' },
+    h('div.row', { style: { gap: '14px' } },
+      h('div.ico-round', icon('card')),
+      h('div.grow', h('div.bold', 'Plan and billing'), h('div.small.muted', planText)),
+      h('span.muted', icon('right')))) : null;
+
+  const deleteBtn = h('button.btn.ghost.block.danger-text', { type: 'button', onclick: deleteAccount }, icon('trash'), 'Delete my account');
+
   const account = h('div.card',
     h('div.stack.tight',
       h('button.btn.block', { type: 'button', onclick: signOut }, icon('logout'), 'Sign out'),
       store.user.can_create ? h('a.btn.ghost.block', { href: '/setup?new=1' }, icon('plus'), 'Start another business') : null,
       store.user.admin ? h('a.btn.ghost.block', { href: '/admin' }, icon('shield'), 'Site admin') : null,
-      leave));
+      leave,
+      deleteBtn));
 
   return h('div',
     h('div.page-head', h('div', h('h1', manager ? 'Settings' : 'Me'), h('p', 'Your account and how the app works for you.'))),
     h('div.settings-grid',
-      h('div.col.stagger', myAvail, profile, notify, password),
+      h('div.col.stagger', planCard, myAvail, profile, notify, password),
       h('div.col.stagger', installCard, emailNote, business, calendar, account)));
+}
+
+// Delete the account for good (Apple requires apps to offer this).
+function deleteAccount() {
+  const owned = store.businesses.filter((b) => b.access === 'owner');
+  const err = errorBox();
+  const pw = h('input.input', { type: 'password', autocomplete: 'current-password' });
+  const go2 = h('button.btn.danger', { type: 'submit', form: 'delete-account' }, 'Delete my account');
+  const s = sheet({
+    title: 'Delete your account?',
+    body: h('form.stack', {
+      id: 'delete-account',
+      onsubmit: (e) => {
+        e.preventDefault();
+        busy(go2, async () => {
+          err.clear();
+          try {
+            await api('/me/delete', { method: 'POST', body: { password: pw.value } });
+            s.close();
+            localStorage.clear();
+            store.user = null;
+            store.businesses = [];
+            store.biz = null;
+            window.dispatchEvent(new Event('app:signedout'));
+            toast('Your account was deleted');
+            go('/', { replace: true });
+          } catch (ex) { err.show(ex.message); }
+        });
+      },
+    },
+    h('p', 'This removes your account and everything in it right away. It can’t be undone.'),
+    owned.length ? h('div.form-note.warn', `You own ${owned.map((b) => b.name).join(', ')}. ${owned.length === 1 ? 'That business' : 'Those businesses'} and ${owned.length === 1 ? 'its' : 'their'} whole schedule will be deleted too, for everyone. Any plan paid on the website is canceled. If you pay through Apple, also cancel in your iPhone’s Settings > your name > Subscriptions.`) : null,
+    err,
+    field('Type your password to confirm', pw)),
+    foot: [h('button.btn.ghost', { type: 'button', onclick: () => s.close() }, 'Keep my account'), go2],
+  });
 }

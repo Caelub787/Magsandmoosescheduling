@@ -10,6 +10,8 @@ import { templatesView } from './views/templates.js';
 import { settingsView } from './views/settings.js';
 import { availabilityView } from './views/availability.js';
 import { adminView } from './views/admin.js';
+import { billingView } from './views/billing.js';
+import { isApp, startNative } from './native.js';
 
 const root = document.getElementById('app');
 
@@ -28,7 +30,11 @@ const ROUTES = [
   ['/templates', templatesView, { shell: true, manager: true }],
   ['/settings', settingsView, { shell: true }],
   ['/admin', adminView, { shell: true }],
+  ['/billing', billingView, { shell: true }],
 ];
+
+// Pages that still open after the trial runs out without a plan. Every other page shows Plan and billing.
+const OPEN_WHEN_LOCKED = ['/billing', '/settings', '/admin'];
 
 function match(path) {
   const parts = path.split('/').filter(Boolean);
@@ -72,7 +78,7 @@ function buildShell() {
   const main = h('main.main', { id: 'main' });
 
   const installBtn = h('button.btn.soft.block', { type: 'button', onclick: runInstall }, icon('download'), 'Install the app');
-  const syncInstall = () => installBtn.classList.toggle('hide', !install.available);
+  const syncInstall = () => installBtn.classList.toggle('hide', isApp || !install.available);
   install.listeners.add(syncInstall);
   syncInstall();
 
@@ -144,6 +150,18 @@ async function ensureBusiness() {
 }
 
 window.addEventListener('app:biz', () => { shell = null; render({ quiet: true }); });
+
+// The server said the plan ran out (or came back) while the app was open: reload the business and redraw.
+let lockTimer = null;
+window.addEventListener('app:locked', () => {
+  clearTimeout(lockTimer);
+  lockTimer = setTimeout(async () => {
+    if (!store.biz) return;
+    const was = store.biz.plan?.active;
+    await loadBusiness(store.biz.business.id).catch(() => {});
+    if (store.biz?.plan?.active !== was) render({ quiet: true });
+  }, 200);
+});
 window.addEventListener('app:refresh', () => render({ quiet: true }));
 
 /* ---------- Rendering ---------- */
@@ -210,6 +228,10 @@ async function render({ quiet = false } = {}) {
     connectLive(); // signed in pages without the menu (like setup) still get live updates
   }
 
+  // Trial over and no plan: show Plan and billing (or a note for the team) instead of the page.
+  let pageView = view;
+  if (opts.shell && store.biz.plan && !store.biz.plan.active && !OPEN_WHEN_LOCKED.includes(path)) pageView = billingView;
+
   cleanup?.();
   cleanup = null;
   liveHandler = opts.shell ? null : () => {};
@@ -234,7 +256,7 @@ async function render({ quiet = false } = {}) {
   const slow = quiet ? null : setTimeout(() => { if (id === renderId && opts.shell) slot.replaceChildren(skeleton()); }, 450);
   let el;
   try {
-    el = await view(ctx);
+    el = await pageView(ctx);
   } catch (err) {
     if (err.status === 401) { store.user = null; clearTimeout(slow); return go('/login', { replace: true }); }
     el = errorView(err, render);
@@ -424,8 +446,15 @@ async function boot() {
   }
   syncOnline();
   render();
+  if (store.user) { nativeFor = store.user.id; startNative(); }
 }
 
 boot();
 
 window.addEventListener('app:signedout', () => connectLive());
+// After signing in or signing up inside the iPhone app, set up notifications for this person.
+let nativeFor = null;
+window.addEventListener('app:route', () => {
+  if (store.user && nativeFor !== store.user.id) { nativeFor = store.user.id; startNative(); }
+});
+if (isApp) document.documentElement.classList.add('in-app');

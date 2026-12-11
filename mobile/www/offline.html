@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ReedScheduling</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f7f5f0; color: #1f2d2b;
+    font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .wrap { min-height: 100%; display: grid; place-items: center; padding: 32px; box-sizing: border-box; text-align: center; }
+  img { width: 76px; height: 76px; }
+  h1 { font-size: 22px; margin: 20px 0 6px; }
+  p { color: #5b6b68; margin: 0 0 24px; }
+  button { font: inherit; font-weight: 600; color: #fff; background: #17a597; border: 0; border-radius: 999px;
+    padding: 13px 28px; box-shadow: 0 4px 14px rgba(23, 165, 151, .28); }
+  button:active { transform: scale(.97); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <img src="icon.svg" alt="">
+    <h1>Can’t connect right now</h1>
+    <p>Check your internet connection, then try again.</p>
+    <button type="button" onclick="location.href='https://reedscheduling.onrender.com/home'">Try again</button>
+  </div>
+</div>
+<script>
+  // Come back on our own as soon as the phone is online again.
+  window.addEventListener('online', function () { location.href = 'https://reedscheduling.onrender.com/home'; });
+</script>
+</body>
+</html>

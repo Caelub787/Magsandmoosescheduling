@@ -171,6 +171,15 @@ export async function homeView() {
 
   if (!manager) return h('div', head, personal());
 
+  // During the free trial, a small reminder for managers (the owner can tap through to pick a plan).
+  const plan = biz.plan;
+  const trialStrip = plan && (plan.kind === 'trial' || plan.late) ? h(biz.me.access === 'owner' ? 'a.trial-strip' : 'div.trial-strip',
+    biz.me.access === 'owner' ? { href: '/billing' } : {},
+    icon(plan.late ? 'alert' : 'sparkle'),
+    h('span.grow', plan.late ? 'There’s a problem with the last payment for your plan.'
+      : `Free trial: ${plan.days_left} ${plan.days_left === 1 ? 'day' : 'days'} left.`),
+    biz.me.access === 'owner' ? h('span.bold', plan.late ? 'Check it' : 'See plans') : null) : null;
+
   /* ---------- manager ---------- */
   const published = data.weeks.find((w) => w.week_start === week);
   const nextWeek = addDays(week, 7);
@@ -232,5 +241,5 @@ export async function homeView() {
         h('div.col.stagger', quick)));
 
   body.append(view === 'team' ? teamBody() : personal());
-  return h('div', head, body);
+  return h('div', head, trialStrip, body);
 }

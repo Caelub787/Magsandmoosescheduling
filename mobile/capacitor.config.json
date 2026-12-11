@@ -1,0 +1,20 @@
+{
+  "appId": "com.reedscheduling.app",
+  "appName": "ReedScheduling",
+  "webDir": "www",
+  "server": {
+    "url": "https://reedscheduling.onrender.com",
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#f7f5f0",
+    "appendUserAgent": "ReedSchedulingApp",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

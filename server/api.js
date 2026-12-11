@@ -7,6 +7,12 @@ import { sendEmail, messages, fmtDay, emailProvider } from './email.js';
 import { APP_NAME, appUrl, isAdminEmail } from './config.js';
 import { openStream, notifyBusiness, notifyUser, stamp } from './live.js';
 import { fillWeek } from './autofill.js';
+import {
+  TIERS, PERIODS, TRIAL_DAYS, tierByKey, tierFor, appleProductId, appUserId, stripeReady, appleReady,
+  loadPlan, publicPlan, peopleCount, checkRoom, startCheckout, changeStripePlan, billingPortal, cancelStripe,
+  syncApple, revenueCatServerReady, businessesOwnedBy, planState, ownerEmail,
+} from './billing.js';
+import { pushLater, pushReady } from './push.js';
 
 export const api = express.Router();
 
@@ -81,22 +87,18 @@ async function linkPendingInvites(user) {
   for (const j of joined) notifyBusiness(j.business_id, 'biz');
 }
 
-// Who may set up a new business: the site admin, anyone already running one, or someone the admin approved.
+// Anyone with an account can set up a business. It starts with a free trial.
 async function canCreateBusiness(user) {
-  if (!user) return false;
-  if (isAdminEmail(user.email)) return true;
-  const row = await one(
-    `SELECT EXISTS (SELECT 1 FROM approved_emails WHERE email = lower($1))
-         OR EXISTS (SELECT 1 FROM members WHERE user_id = $2 AND access = 'owner') AS ok`,
-    [user.email, user.id]
-  );
-  return row.ok;
+  return Boolean(user);
 }
 
 // The signed in person, plus what they're allowed to do, and their businesses.
 async function account(user) {
   return {
-    user: { id: user.id, email: user.email, name: user.name, email_notifications: user.email_notifications, admin: isAdminEmail(user.email), can_create: await canCreateBusiness(user) },
+    user: {
+      id: user.id, email: user.email, name: user.name, email_notifications: user.email_notifications,
+      push_notifications: user.push_notifications !== false, admin: isAdminEmail(user.email), can_create: await canCreateBusiness(user),
+    },
     businesses: await memberships(user.id),
   };
 }
@@ -121,7 +123,14 @@ function passwordProblem(pw) {
 const authLimit = rateLimit(25, 10 * 60_000);
 
 api.get('/config', (req, res) => {
-  res.json({ appName: APP_NAME, email: Boolean(emailProvider()) });
+  res.json({
+    appName: APP_NAME,
+    email: Boolean(emailProvider()),
+    trialDays: TRIAL_DAYS,
+    // Only the public RevenueCat key (meant to live inside the app). Never the secret one.
+    iap: appleReady() ? { key: process.env.REVENUECAT_APPLE_KEY } : null,
+    push: pushReady(),
+  });
 });
 
 api.post('/auth/signup', authLimit, async (req, res) => {
@@ -149,7 +158,7 @@ api.post('/auth/login', authLimit, async (req, res) => {
   if (!row || !(await verifyPassword(String(req.body.password || ''), row.password_hash))) {
     throw new HttpError(401, "That email and password don't match. Give it another try.");
   }
-  const user = { id: row.id, email: row.email, name: row.name, email_notifications: row.email_notifications };
+  const user = { id: row.id, email: row.email, name: row.name, email_notifications: row.email_notifications, push_notifications: row.push_notifications };
   await linkPendingInvites(user);
   await startSession(req, res, user.id);
   res.json(await account(user));
@@ -200,9 +209,11 @@ api.patch('/me', async (req, res) => {
   const name = req.body.name !== undefined ? str(req.body.name, 80) : user.name;
   if (!name) throw bad('Your name can’t be empty.');
   const notify = typeof req.body.email_notifications === 'boolean' ? req.body.email_notifications : user.email_notifications;
+  const pushOn = typeof req.body.push_notifications === 'boolean' ? req.body.push_notifications : user.push_notifications !== false;
   const updated = await one(
-    'UPDATE users SET name = $1, email_notifications = $2 WHERE id = $3 RETURNING id, email, name, email_notifications',
-    [name, notify, user.id]
+    `UPDATE users SET name = $1, email_notifications = $2, push_notifications = $3 WHERE id = $4
+     RETURNING id, email, name, email_notifications, push_notifications`,
+    [name, notify, pushOn, user.id]
   );
   if (req.body.name !== undefined) await q('UPDATE members SET name = $1 WHERE user_id = $2', [name, user.id]);
   res.json({ user: (await account(updated)).user });
@@ -215,6 +226,40 @@ api.post('/me/password', async (req, res) => {
   const problem = passwordProblem(req.body.password);
   if (problem) throw bad(problem);
   await q('UPDATE users SET password_hash = $1 WHERE id = $2', [await hashPassword(req.body.password), user.id]);
+  res.json({ ok: true });
+});
+
+// Delete your account for good. Businesses you own are deleted with it.
+api.post('/me/delete', authLimit, async (req, res) => {
+  const user = requireUser(req);
+  const row = await one('SELECT password_hash FROM users WHERE id = $1', [user.id]);
+  if (!(await verifyPassword(String(req.body.password || ''), row.password_hash))) throw bad('That password isn’t right.');
+  const owned = await businessesOwnedBy(user.id);
+  for (const b of owned) await cancelStripe(b);
+  await tx(async (t) => {
+    if (owned.length) await t.q('DELETE FROM businesses WHERE id = ANY($1::int[])', [owned.map((b) => b.id)]);
+    await t.q('DELETE FROM users WHERE id = $1', [user.id]);
+  });
+  for (const b of owned) notifyBusiness(b.id, 'biz');
+  await endSession(req, res);
+  res.json({ ok: true });
+});
+
+// The iPhone app tells us where to send push notifications.
+api.post('/me/devices', async (req, res) => {
+  const user = requireUser(req);
+  const token = str(req.body.token, 200);
+  if (!/^[0-9a-fA-F]{32,200}$/.test(token)) throw bad('That device token doesn’t look right.');
+  await q(
+    `INSERT INTO devices (token, user_id, platform, updated_at) VALUES ($1, $2, 'ios', now())
+     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = now()`,
+    [token.toLowerCase(), user.id]
+  );
+  res.json({ ok: true });
+});
+
+api.post('/me/devices/remove', async (req, res) => {
+  await q('DELETE FROM devices WHERE token = $1', [str(req.body.token, 200).toLowerCase()]);
   res.json({ ok: true });
 });
 
@@ -310,6 +355,14 @@ api.param('bid', async (req, res, next, bid) => {
     if (!member) throw new HttpError(404, 'We couldn’t find that business.');
     req.member = member;
     req.biz = await one('SELECT * FROM businesses WHERE id = $1', [id]);
+    req.plan = await loadPlan(req.biz);
+    // Once the trial is over without a plan, only the basics and Plan and billing still work.
+    const open = new RegExp(`^/b/${id}(/billing(/.*)?|/leave)?$`).test(req.path);
+    if (!req.plan.active && !open) {
+      throw new HttpError(402, req.member.access === 'owner'
+        ? 'Your free trial is over. Pick a plan to keep using the schedule.'
+        : 'This team’s plan isn’t active right now. Ask the owner to pick a plan.');
+    }
     // After any successful change, tell everyone else in this business so their screens update.
     if (req.method !== 'GET') {
       const origin = req.get('x-client') || null;
@@ -371,6 +424,7 @@ api.get('/b/:bid', async (req, res) => {
     timeoff,
     regular,
     emailReady: Boolean(emailProvider()),
+    plan: publicPlan(req.plan, members.length),
   });
 });
 
@@ -392,6 +446,7 @@ api.patch('/b/:bid', async (req, res) => {
 
 api.delete('/b/:bid', async (req, res) => {
   if (req.member.access !== 'owner') throw new HttpError(403, 'Only the owner can delete the business.');
+  await cancelStripe(req.biz);
   await q('DELETE FROM businesses WHERE id = $1', [req.biz.id]);
   res.json({ ok: true, businesses: await memberships(req.user.id) });
 });
@@ -547,6 +602,8 @@ async function addMember(req, body) {
   if (await one('SELECT 1 FROM members WHERE business_id = $1 AND email = $2', [req.biz.id, mail])) {
     throw new HttpError(409, `${mail} is already on your team.`);
   }
+  const full = checkRoom(req.plan, await peopleCount(req.biz.id), 1);
+  if (full) throw bad(full);
   const roleId = await checkRole(req.biz.id, intOrNull(body.role_id));
   const existingUser = await one('SELECT id, name FROM users WHERE email = $1', [mail]);
   const token = existingUser ? null : randomToken(24);
@@ -845,6 +902,15 @@ api.post('/b/:bid/timeoff', async (req, res) => {
     );
     const msg = messages.timeOffAsked({ business: req.biz.name, name: m.name, start, end, note: row.note, url: `${appUrl(req)}/team` });
     await Promise.all(managers.map((x) => sendEmail({ to: x.email, toName: x.name, ...msg })));
+    const bosses = await q(
+      `SELECT user_id FROM members WHERE business_id = $1 AND access IN ('owner', 'manager') AND id <> $2 AND user_id IS NOT NULL`,
+      [req.biz.id, m.id]
+    );
+    pushLater(bosses.map((x) => x.user_id), {
+      title: 'Time off request',
+      body: `${m.name} asked for ${start === end ? fmtDay(start) : `${fmtDay(start)} to ${fmtDay(end)}`} off.`,
+      url: '/availability',
+    });
   }
   res.json({ timeoff: row });
 });
@@ -872,6 +938,13 @@ api.post('/b/:bid/timeoff/:id/decide', async (req, res) => {
     'SELECT m.*, u.email_notifications FROM members m LEFT JOIN users u ON u.id = m.user_id WHERE m.id = $1',
     [row.member_id]
   );
+  if (m?.user_id) {
+    pushLater([m.user_id], {
+      title: status === 'approved' ? 'Time off approved' : 'Time off not approved',
+      body: `${row.start_date === row.end_date ? fmtDay(row.start_date) : `${fmtDay(row.start_date)} to ${fmtDay(row.end_date)}`}`,
+      url: '/availability',
+    });
+  }
   if (m && m.email_notifications !== false) {
     await sendEmail({
       to: m.email, toName: m.name,
@@ -1041,6 +1114,15 @@ api.post('/b/:bid/weeks/:start/publish', async (req, res) => {
   let emailed = 0;
   let skipped = 0;
   if (req.body.send !== false && targetIds.size) {
+    const users = await q('SELECT user_id FROM members WHERE business_id = $1 AND id = ANY($2::int[]) AND user_id IS NOT NULL', [req.biz.id, [...targetIds]]);
+    const label = fmtDay(start).replace(/^\w+, /, '');
+    pushLater(users.map((x) => x.user_id), {
+      title: everyone ? 'New schedule is up' : 'Your schedule changed',
+      body: everyone ? `${req.biz.name}: your shifts for the week of ${label} are ready.` : `${req.biz.name}: take a look at your week of ${label}.`,
+      url: '/home',
+    });
+  }
+  if (req.body.send !== false && targetIds.size) {
     const people = await q(
       `SELECT m.*, u.email_notifications FROM members m LEFT JOIN users u ON u.id = m.user_id
         WHERE m.business_id = $1 AND m.id = ANY($2::int[])`,
@@ -1144,6 +1226,68 @@ api.post('/b/:bid/weeks/:start/unpublish', async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ---------- plan and billing ---------- */
+
+function requireOwner(req) {
+  if (req.member.access !== 'owner') throw new HttpError(403, 'Only the owner can change the plan.');
+}
+
+api.get('/b/:bid/billing', async (req, res) => {
+  const people = await peopleCount(req.biz.id);
+  res.json({
+    plan: publicPlan(req.plan, people),
+    tiers: TIERS.map((t) => ({
+      key: t.key, name: t.name, label: t.label, max: Number.isFinite(t.max) ? t.max : null,
+      monthly: t.monthly, yearly: t.yearly,
+      apple: { monthly: appleProductId(t.key, 'monthly'), yearly: appleProductId(t.key, 'yearly') },
+    })),
+    people,
+    fits: tierFor(people).key,
+    stripe: stripeReady(),
+    apple: appleReady() ? { userId: appUserId(req.biz.id) } : null,
+    hasStripe: Boolean(req.biz.stripe_customer),
+  });
+});
+
+function planChoice(req, people) {
+  const t = tierByKey(req.body.tier);
+  const period = PERIODS.includes(req.body.period) ? req.body.period : null;
+  if (!t || !period) throw bad('Pick a plan first.');
+  if (people > t.max) throw bad(`You have ${people} people on your team, so you need a bigger plan than ${t.name}.`);
+  return { tier: t.key, period };
+}
+
+// Website: pay with a card through Stripe. If they already pay on the website, switch the plan instead.
+api.post('/b/:bid/billing/checkout', async (req, res) => {
+  requireOwner(req);
+  if (!stripeReady()) throw bad('Card payments aren’t set up on the website yet.');
+  const { tier, period } = planChoice(req, await peopleCount(req.biz.id));
+  if (req.plan.kind === 'paid' && req.plan.source === 'apple') {
+    throw bad('You pay through Apple right now. Change your plan in the iPhone app, or cancel it there first.');
+  }
+  if (req.plan.kind === 'paid' && req.plan.source === 'stripe' && req.biz.stripe_sub) {
+    await changeStripePlan({ biz: req.biz, tier, period });
+    return res.json({ changed: true });
+  }
+  const url = await startCheckout({ biz: req.biz, tier, period, email: req.user.email, baseUrl: appUrl(req) });
+  res.json({ url });
+});
+
+// Website: change the card, see receipts, or cancel.
+api.post('/b/:bid/billing/portal', async (req, res) => {
+  requireOwner(req);
+  if (!stripeReady() || !req.biz.stripe_customer) throw bad('There’s nothing to manage on the website yet.');
+  res.json({ url: await billingPortal({ biz: req.biz, baseUrl: appUrl(req) }) });
+});
+
+// iPhone app: after buying or restoring, check with Apple (through RevenueCat) and save the plan.
+api.post('/b/:bid/billing/apple/sync', async (req, res) => {
+  if (!revenueCatServerReady()) throw bad('Apple payments aren’t set up on the server yet.');
+  const fresh = await syncApple(req.biz.id);
+  const plan = fresh ? planState(fresh, await ownerEmail(req.biz.id)) : req.plan;
+  res.json({ plan: publicPlan(plan, await peopleCount(req.biz.id)) });
+});
+
 /* ---------- site admin ---------- */
 
 function requireAdmin(req) {
@@ -1154,57 +1298,43 @@ function requireAdmin(req) {
 
 api.get('/admin', async (req, res) => {
   requireAdmin(req);
-  const [approved, businesses] = await Promise.all([
-    q(`SELECT a.email, a.name, a.added_at, u.id IS NOT NULL AS signed_up,
-              (SELECT string_agg(b.name, ', ') FROM members m JOIN businesses b ON b.id = m.business_id
-                WHERE m.user_id = u.id AND m.access = 'owner') AS business
-         FROM approved_emails a LEFT JOIN users u ON u.email = a.email
-        ORDER BY a.added_at DESC`),
-    q(`SELECT b.id, b.name, b.created_at, o.name AS owner, o.email AS owner_email,
-              (SELECT count(*)::int FROM members m WHERE m.business_id = b.id) AS people
-         FROM businesses b LEFT JOIN members o ON o.business_id = b.id AND o.access = 'owner'
-        ORDER BY b.created_at DESC`),
-  ]);
-  res.json({ approved, businesses, emailReady: Boolean(emailProvider()) });
-});
-
-async function sendApproval(req, row) {
-  const hasAccount = await one('SELECT 1 FROM users WHERE email = $1', [row.email]);
-  const base = appUrl(req);
-  const url = hasAccount ? `${base}/setup` : `${base}/signup?email=${encodeURIComponent(row.email)}`;
-  return sendEmail({ to: row.email, toName: row.name || undefined, ...messages.approved({ name: row.name, url, hasAccount: Boolean(hasAccount) }) });
-}
-
-api.post('/admin/approvals', async (req, res) => {
-  requireAdmin(req);
-  const mail = email(req.body.email);
-  if (!isEmail(mail)) throw bad("That email doesn't look quite right.");
-  const row = await one(
-    `INSERT INTO approved_emails (email, name) VALUES ($1, $2)
-     ON CONFLICT (email) DO UPDATE SET name = COALESCE(NULLIF(EXCLUDED.name, ''), approved_emails.name) RETURNING *`,
-    [mail, str(req.body.name, 80)]
+  const rows = await q(
+    `SELECT b.*, o.name AS owner, COALESCE(u.email, o.email) AS owner_email,
+            (SELECT count(*)::int FROM members m WHERE m.business_id = b.id) AS people
+       FROM businesses b
+       LEFT JOIN LATERAL (SELECT * FROM members m WHERE m.business_id = b.id AND m.access = 'owner' ORDER BY m.id LIMIT 1) o ON true
+       LEFT JOIN users u ON u.id = o.user_id
+      ORDER BY b.created_at DESC`
   );
-  const sent = await sendApproval(req, row);
-  // If they already have an account and are waiting on the setup page, let it update right away.
-  const u = await one('SELECT id FROM users WHERE email = $1', [mail]);
-  if (u) notifyUser(u.id);
-  res.json({ ok: true, emailed: sent.sent });
+  const businesses = rows.map((b) => ({
+    id: b.id, name: b.name, created_at: b.created_at, owner: b.owner, owner_email: b.owner_email, people: b.people,
+    free_forever: b.free_forever, plan: planState(b, b.owner_email),
+  }));
+  res.json({
+    businesses,
+    setup: { stripe: stripeReady(), apple: appleReady(), appleServer: revenueCatServerReady(), push: pushReady(), email: Boolean(emailProvider()) },
+  });
 });
 
-api.post('/admin/approvals/resend', async (req, res) => {
+// Give a business a longer free trial (handy for the Apple reviewer's demo business).
+api.post('/admin/businesses/:id/trial', async (req, res) => {
   requireAdmin(req);
-  const row = await one('SELECT * FROM approved_emails WHERE email = $1', [email(req.body.email)]);
-  if (!row) throw new HttpError(404, 'That email isn’t on the list anymore.');
-  const sent = await sendApproval(req, row);
-  res.json({ ok: true, emailed: sent.sent });
+  const days = Math.min(Math.max(Number.parseInt(req.body.days, 10) || 14, 1), 90);
+  const b = await one(
+    `UPDATE businesses SET trial_ends_at = GREATEST(trial_ends_at, now()) + make_interval(days => $1) WHERE id = $2 RETURNING id`,
+    [days, req.params.id]
+  );
+  if (!b) throw new HttpError(404, 'That business is gone.');
+  notifyBusiness(b.id, 'biz');
+  res.json({ ok: true });
 });
 
-api.post('/admin/approvals/remove', async (req, res) => {
+// Let a business use the app for free (or take that away).
+api.post('/admin/businesses/:id/free', async (req, res) => {
   requireAdmin(req);
-  const mail = email(req.body.email);
-  await q('DELETE FROM approved_emails WHERE email = $1', [mail]);
-  const u = await one('SELECT id FROM users WHERE email = $1', [mail]);
-  if (u) notifyUser(u.id);
+  const b = await one('UPDATE businesses SET free_forever = $1 WHERE id = $2 RETURNING id', [req.body.free === true, req.params.id]);
+  if (!b) throw new HttpError(404, 'That business is gone.');
+  notifyBusiness(b.id, 'biz');
   res.json({ ok: true });
 });
 
@@ -1214,7 +1344,7 @@ api.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
 // eslint-disable-next-line no-unused-vars
 api.use((err, req, res, next) => {
-  if (err.status && err.status < 500) return res.status(err.status).json({ error: err.message });
+  if (err.status && (err.status < 500 || err.friendly)) return res.status(err.status).json({ error: err.message });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Bad request' });
   console.error(err);
   res.status(500).json({ error: 'Something went wrong on our end. Please try again.' });

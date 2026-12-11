@@ -17,7 +17,11 @@ A friendly scheduling app for small teams. Works on phones and computers, and ca
 * Optional reminder emails 12 or 24 hours before each shift
 * Employees see their next shift, their week, and who's working with them
 * Calendar sync so shifts show up in Google Calendar, Apple Calendar or Outlook
-* Works offline for viewing, and installs to the home screen (no app store)
+* Works offline for viewing, and installs to the home screen
+* **iPhone app** (in `mobile/`) with push notifications for new schedules, changes, time off answers and shift reminders
+* **Plans:** anyone can sign up and start a business with a 3 day free trial. After that the owner picks a plan by team size ($25, $40, $75 or $150 a month, 5% off yearly). Pay by card on the website (Stripe) or through Apple in the iPhone app. The site admin can make any business free
+
+**Getting it on the App Store:** see [APP_STORE_GUIDE.md](APP_STORE_GUIDE.md) for every step.
 
 Everything below is free.
 
@@ -68,6 +72,15 @@ Add these in Render under your service's **Environment** tab:
 | `APP_NAME` | Renames the app everywhere, including emails. Default is "ReedScheduling" |
 | `RESEND_API_KEY` | Use Resend instead of Brevo (needs your own domain) |
 | `APP_URL` | Your own web address if you connect a custom domain |
+| `SUPPORT_EMAIL` | Shown on the Privacy, Terms and Support pages (Apple needs a way to reach you) |
+| `STRIPE_SECRET_KEY` | Card payments on the website |
+| `STRIPE_WEBHOOK_SECRET` | Lets Stripe tell the app when someone pays or cancels |
+| `REVENUECAT_APPLE_KEY` | Payments in the iPhone app (the public key that starts with `appl_`) |
+| `REVENUECAT_SECRET_KEY` | Lets the server check iPhone payments |
+| `REVENUECAT_WEBHOOK_AUTH` | A password you make up, also typed into RevenueCat's webhook settings |
+| `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY` | iPhone push notifications (`APNS_KEY` is the whole text of the .p8 file) |
+
+[APP_STORE_GUIDE.md](APP_STORE_GUIDE.md) walks through getting each of these.
 
 If no email key is set, the app still works. Invites show a link you can copy and text to people instead.
 
@@ -115,7 +128,14 @@ Then open http://localhost:3000
   * `api.js` all the app's data routes
   * `email.js` email sending and the email designs
   * `schema.sql` the database tables
+  * `billing.js` plans, the free trial, Stripe and Apple payments
+  * `push.js` iPhone push notifications
+  * `legal.js` the Privacy, Terms and Support pages
 * `public/` the app people see (plain JavaScript, no build step)
   * `js/views/` one file per page
   * `css/app.css` all the styling
   * `sw.js` makes it installable and work offline
+  * `js/native.js` the parts that only run in the iPhone app
+* `mobile/` the iPhone app (Capacitor). It opens the live site and adds notifications and Apple payments
+  * `store/screenshots/` ready made App Store screenshots
+* `.github/workflows/ios.yml` builds the iPhone app in the cloud and sends it to TestFlight

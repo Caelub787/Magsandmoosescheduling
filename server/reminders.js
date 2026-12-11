@@ -2,6 +2,10 @@
 import { q } from './db.js';
 import { sendEmail, messages } from './email.js';
 import { appUrl } from './config.js';
+import { pushLater } from './push.js';
+import { fmtDay } from './email.js';
+
+const fmt = (t) => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`; };
 
 let running = false;
 let lastRun = 0;
@@ -15,7 +19,7 @@ export async function sendReminders() {
     const due = await q(
       `SELECT p.id, p.day, p.start_time, p.end_time, p.break_minutes, p.notes, p.member_id,
               b.name AS business, b.reminder_hours, r.name AS role_name,
-              m.name, m.email, u.email_notifications
+              m.name, m.email, m.user_id, u.email_notifications
          FROM posted_shifts p
          JOIN businesses b ON b.id = p.business_id
          JOIN members m ON m.id = p.member_id
@@ -34,7 +38,15 @@ export async function sendReminders() {
         'INSERT INTO reminders_sent (shift_id, day, start_time) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING 1',
         [s.id, s.day, s.start_time]
       );
-      if (!claimed.length || s.email_notifications === false) continue;
+      if (!claimed.length) continue;
+      if (s.user_id) {
+        pushLater([s.user_id], {
+          title: 'Shift coming up',
+          body: `${s.business}: ${fmtDay(s.day)}, ${fmt(s.start_time)} to ${fmt(s.end_time)}${s.role_name ? ` (${s.role_name})` : ''}`,
+          url: '/home',
+        });
+      }
+      if (s.email_notifications === false) continue;
       await sendEmail({ to: s.email, toName: s.name, ...messages.reminder({ ...s, url: appUrl() }) });
     }
     // Forget old reminders.

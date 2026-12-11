@@ -1,6 +1,7 @@
 import {
   h, icon, api, store, busy, errorBox, field, afterSignIn, go, install, runInstall, signOut,
 } from '../lib.js';
+import { isApp } from '../native.js';
 
 const brand = (cls = '') => h(`a.brand${cls}`, { href: '/' }, h('img', { src: '/icons/icon.svg', alt: '' }), store.config.appName);
 
@@ -31,7 +32,7 @@ function authLayout(children) {
 
 export function landing() {
   const installLink = h('button.link-btn', { type: 'button', onclick: runInstall }, 'Install the app');
-  const sync = () => installLink.classList.toggle('hide', !install.available);
+  const sync = () => installLink.classList.toggle('hide', isApp || !install.available);
   install.listeners.add(sync);
   sync();
 
@@ -60,10 +61,14 @@ export function landing() {
         h('div.row.wrap', { style: { gap: '16px', marginTop: '26px' } },
           h('a.btn.primary', { href: '/signup' }, 'Create an account'),
           h('a', { href: '/login' }, 'Sign in')),
-        h('p.small.muted', { style: { marginTop: '26px' } },
+        // Prices only on the website (the iPhone app shows Apple's prices on its own plan page).
+        isApp ? null : h('p.small', { style: { marginTop: '22px', color: 'var(--ink-2)' } },
+          h('b', `Free for ${store.config.trialDays || 3} days`), ', no card needed. Then plans start at $25 a month.'),
+        h('p.small.muted', { style: { marginTop: '14px' } },
           'Got an invite from your manager? Use the link in that email, or create an account with the same email address.')),
       demo),
-    h('footer.landing2-foot', h('span', store.config.appName), installLink));
+    h('footer.landing2-foot', h('span', store.config.appName),
+      h('span.row', { style: { gap: '14px' } }, h('a', { href: '/privacy', target: '_blank' }, 'Privacy'), h('a', { href: '/terms', target: '_blank' }, 'Terms'), h('a', { href: '/support', target: '_blank' }, 'Support'), installLink)));
 }
 
 /* ---------- Sign in ---------- */
@@ -127,7 +132,7 @@ export function signup({ query }) {
 
   return authLayout([
     h('h1', 'Create your account'),
-    h('p.sub', 'If you were invited to a team, you’ll go straight to it. If you were approved to set up a business, you’ll do that next.'),
+    h('p.sub', `If you were invited to a team, you’ll go straight to it. Setting up your own business? You’ll do that next, with a free ${store.config.trialDays || 3} day trial.`),
     form,
     h('p.form-note', { style: { marginTop: '18px' } },
       h('b', 'Joining a team? '), 'Sign up with the same email your manager used and you’ll be added automatically.'),

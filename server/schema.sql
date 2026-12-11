@@ -206,3 +206,27 @@ CREATE TABLE IF NOT EXISTS open_skips (
   PRIMARY KEY (template_id, day)
 );
 CREATE INDEX IF NOT EXISTS open_skips_biz_day_idx ON open_skips(business_id, day);
+
+-- Plans. Every business gets a free trial, then needs a plan (paid on the website or in the iPhone app).
+-- Businesses that already existed get their trial starting now.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS trial_ends_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '3 days');
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS plan_tier TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS plan_period TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS plan_source TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS plan_status TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS plan_ends_at TIMESTAMPTZ;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS plan_cancels BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS stripe_customer TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS stripe_sub TEXT;
+-- The site admin can let a business use the app for free.
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS free_forever BOOLEAN NOT NULL DEFAULT false;
+
+-- Phones that get push notifications from the iPhone app.
+CREATE TABLE IF NOT EXISTS devices (
+  token       TEXT PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform    TEXT NOT NULL DEFAULT 'ios',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS devices_user_idx ON devices(user_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS push_notifications BOOLEAN NOT NULL DEFAULT TRUE;

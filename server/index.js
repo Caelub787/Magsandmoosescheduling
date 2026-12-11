@@ -9,6 +9,9 @@ import { startReminders, maybeSendReminders } from './reminders.js';
 import { api } from './api.js';
 import { calendarFeed } from './calendar.js';
 import { APP_NAME } from './config.js';
+import { verifyStripe, handleStripeEvent, verifyRevenueCat, revenueCatBusinesses, syncApple } from './billing.js';
+import { notifyBusiness } from './live.js';
+import { privacyPage, termsPage, supportPage } from './legal.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(here, '..', 'public');
@@ -34,7 +37,38 @@ app.get('/healthz', async (req, res) => {
   try { await pool.query('SELECT 1'); res.send('ok'); } catch { res.status(503).send('db down'); }
 });
 
+// Payment updates from Stripe (website) and RevenueCat (iPhone app). These come from their servers, not the app.
+app.post('/api/stripe/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+  if (!verifyStripe(req.body, req.get('stripe-signature'))) return res.status(400).send('Bad signature');
+  try {
+    const biz = await handleStripeEvent(JSON.parse(req.body.toString('utf8')));
+    if (biz) notifyBusiness(biz.id, 'biz');
+    res.json({ received: true });
+  } catch (err) {
+    console.error('Stripe webhook failed:', err.message);
+    res.status(500).json({ error: 'failed' });
+  }
+});
+app.post('/api/revenuecat/webhook', express.json({ limit: '1mb' }), async (req, res) => {
+  if (!verifyRevenueCat(req.get('authorization'))) return res.status(401).send('Not allowed');
+  try {
+    for (const id of revenueCatBusinesses(req.body?.event)) {
+      const biz = await syncApple(id);
+      if (biz) notifyBusiness(biz.id, 'biz');
+    }
+    res.json({ received: true });
+  } catch (err) {
+    console.error('RevenueCat webhook failed:', err.message);
+    res.status(500).json({ error: 'failed' });
+  }
+});
+
 app.use('/api', api);
+
+const legal = (fn) => (req, res) => { res.set({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=600' }); res.send(fn()); };
+app.get('/privacy', legal(privacyPage));
+app.get('/terms', legal(termsPage));
+app.get('/support', legal(supportPage));
 app.get('/cal/:token', calendarFeed);
 
 /* Build the service worker with a version made from the app files, so every deploy updates installed apps. */

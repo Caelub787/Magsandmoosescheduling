@@ -1051,3 +1051,53 @@ body.dragging { -webkit-user-select: none; user-select: none; }
   .invite-fields .input:first-child { grid-column: 1 / -1; }
   .invite-fields .select { grid-column: 1 / -1; }
 }
+
+/* ---------- Plan and billing ---------- */
+.billing-page { max-width: 980px; }
+.plan-status.tone-sun .ico-round { background: var(--sun-50); color: #a06c00; }
+.plan-status.tone-coral .ico-round { background: var(--coral-50); color: #c4513a; }
+.plan-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.plan-card {
+  position: relative; display: flex; flex-direction: column; gap: 2px;
+  border: 1.5px solid var(--line, #e7e2d8); border-radius: 18px; padding: 18px 16px 16px; background: #fff;
+  transition: border-color .2s, box-shadow .2s, transform .2s var(--ease);
+}
+.plan-card.fits { border-color: var(--teal-500); box-shadow: 0 6px 20px rgba(23, 165, 151, .12); }
+.plan-card.current { background: var(--teal-50); }
+.plan-card .btn { margin-top: 12px; }
+.plan-badge {
+  position: absolute; top: -11px; left: 14px; background: var(--teal-500); color: #fff;
+  font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+}
+.plan-price { display: flex; align-items: baseline; gap: 3px; margin-top: 12px; }
+.plan-price span:first-child { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
+.plan-price .per { color: var(--ink-3, #7a8784); font-size: 14px; }
+.plan-note { min-height: 1.4em; }
+.plan-fine { line-height: 1.5; }
+.plan-fine a { color: inherit; text-decoration: underline; }
+@media (max-width: 960px) { .plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) {
+  .plan-grid { gap: 10px; }
+  .plan-card { padding: 16px 12px 12px; }
+  .plan-price span:first-child { font-size: 23px; }
+}
+
+.trial-strip {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 16px; padding: 11px 16px;
+  background: var(--sun-50); color: #7a5300; border-radius: 14px; text-decoration: none; font-size: 14.5px;
+}
+.trial-strip svg { width: 18px; height: 18px; flex: none; }
+a.trial-strip:hover { filter: brightness(.98); }
+
+.spinner {
+  width: 34px; height: 34px; margin: 0 auto; border-radius: 50%;
+  border: 3px solid var(--teal-50); border-top-color: var(--teal-500); animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.btn.danger-text { --b-fg: var(--danger); }
+.form-note.warn { background: var(--coral-50); color: #8f3b28; }
+.admin-biz { flex-wrap: wrap; }
+
+/* Inside the iPhone app, pages without the top bar keep clear of the clock and notch. */
+.in-app .auth-plain, .in-app .landing2 { padding-top: var(--safe-t); }
