@@ -58,8 +58,8 @@ export function landing() {
         h('div.row.wrap', { style: { gap: '16px', marginTop: '26px' } },
           h('a.btn.primary', { href: '/signup' }, 'Create an account'),
           h('a', { href: '/login' }, 'Sign in')),
-        h('p.small', { style: { marginTop: '22px', color: 'var(--ink-2)' } },
-          h('b', `Free for ${store.config.trialDays || 3} days`), ', no card needed.'),
+        store.config.plans ? h('p.small', { style: { marginTop: '22px', color: 'var(--ink-2)' } },
+          h('b', `Free for ${store.config.trialDays || 3} days`), ', no card needed.') : null,
         appLinks.length ? h('div.row.wrap', { style: { gap: '8px', marginTop: '14px' } }, appLinks) : null,
         h('p.small.muted', { style: { marginTop: '14px' } },
           'Got an invite from your manager? Use the link in that email, or create an account with the same email address.')),
@@ -129,7 +129,7 @@ export function signup({ query }) {
 
   return authLayout([
     h('h1', 'Create your account'),
-    h('p.sub', `If you were invited to a team, you’ll go straight to it. Setting up your own business? You’ll do that next, with a free ${store.config.trialDays || 3} day trial.`),
+    h('p.sub', `If you were invited to a team, you’ll go straight to it. Setting up your own business? You’ll do that next${store.config.plans ? `, with a free ${store.config.trialDays || 3} day trial` : ''}.`),
     form,
     h('p.form-note', { style: { marginTop: '18px' } },
       h('b', 'Joining a team? '), 'Sign up with the same email your manager used and you’ll be added automatically.'),

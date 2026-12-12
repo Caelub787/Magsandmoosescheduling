@@ -9,7 +9,7 @@ import { startReminders, maybeSendReminders } from './reminders.js';
 import { api } from './api.js';
 import { calendarFeed } from './calendar.js';
 import { APP_NAME } from './config.js';
-import { verifyRevenueCat, revenueCatBusinesses, syncStore } from './billing.js';
+import { verifyRevenueCat, revenueCatBusinesses, syncStore, startPlans } from './billing.js';
 import { notifyBusiness } from './live.js';
 import { privacyPage, termsPage, supportPage, deletePage } from './legal.js';
 
@@ -122,6 +122,7 @@ app.use((req, res, next) => {
 app.use((req, res) => res.status(404).send('Not found'));
 
 migrate()
+  .then(startPlans)
   .then(() => {
     app.listen(PORT, () => console.log(`${APP_NAME} is running on http://localhost:${PORT}`));
     startReminders();

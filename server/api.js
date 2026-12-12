@@ -9,7 +9,7 @@ import { openStream, notifyBusiness, notifyUser, stamp } from './live.js';
 import { fillWeek } from './autofill.js';
 import {
   TIERS, TRIAL_DAYS, tierFor, packageId, appUserId, storeReady, loadPlan, publicPlan, peopleCount, checkRoom,
-  syncStore, revenueCatServerReady, businessesOwnedBy, planState, ownerEmail,
+  syncStore, revenueCatServerReady, businessesOwnedBy, planState, ownerEmail, plansOn,
 } from './billing.js';
 import { pushLater, pushReady } from './push.js';
 
@@ -126,6 +126,7 @@ api.get('/config', (req, res) => {
     appName: APP_NAME,
     email: Boolean(emailProvider()),
     trialDays: TRIAL_DAYS,
+    plans: plansOn(),
     // Only the public RevenueCat keys (meant to live inside the apps). Never the secret one.
     iap: storeReady() ? { apple: process.env.REVENUECAT_APPLE_KEY || null, google: process.env.REVENUECAT_GOOGLE_KEY || null } : null,
     stores: { apple: process.env.APP_STORE_URL || null, google: process.env.PLAY_STORE_URL || null },

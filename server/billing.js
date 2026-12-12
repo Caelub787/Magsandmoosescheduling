@@ -45,12 +45,24 @@ const SOURCE = { app_store: 'apple', mac_app_store: 'apple', play_store: 'google
 
 /* ---------- Where a business stands ---------- */
 
+// Plans only count once payments are set up (the RevenueCat app keys are in Render).
+// Until then everyone uses it for free. The day they're turned on, every business gets a fresh trial.
+export const plansOn = () => storeReady();
+let plansStartedAt = 0;
+export async function startPlans() {
+  if (!plansOn()) return;
+  await q(`INSERT INTO app_settings (key, value) VALUES ('plans_started_at', $1) ON CONFLICT (key) DO NOTHING`, [new Date().toISOString()]);
+  const row = await one(`SELECT value FROM app_settings WHERE key = 'plans_started_at'`);
+  plansStartedAt = Date.parse(row.value) || Date.now();
+}
+
 const GRACE_MS = 3 * 86400_000; // a few days to sort out a failed payment before anything locks
 
 // biz: a businesses row. ownerEmail: the owner's email (the site admin's own businesses are always free).
 export function planState(biz, ownerEmail) {
   const now = Date.now();
   if (biz.free_forever || isAdminEmail(ownerEmail)) return { active: true, kind: 'free' };
+  if (!plansOn()) return { active: true, kind: 'free', launch: true };
   const ends = biz.plan_ends_at ? new Date(biz.plan_ends_at).getTime() : 0;
   if ((biz.plan_status === 'active' || biz.plan_status === 'past_due') && ends + GRACE_MS > now) {
     return {
@@ -58,9 +70,9 @@ export function planState(biz, ownerEmail) {
       ends_at: biz.plan_ends_at, cancels: biz.plan_cancels, late: biz.plan_status === 'past_due' || ends < now,
     };
   }
-  const trialEnds = new Date(biz.trial_ends_at).getTime();
+  const trialEnds = Math.max(new Date(biz.trial_ends_at).getTime(), plansStartedAt + TRIAL_DAYS * 86400_000);
   if (trialEnds > now) {
-    return { active: true, kind: 'trial', trial_ends_at: biz.trial_ends_at, days_left: Math.max(1, Math.ceil((trialEnds - now) / 86400_000)) };
+    return { active: true, kind: 'trial', trial_ends_at: new Date(trialEnds).toISOString(), days_left: Math.max(1, Math.ceil((trialEnds - now) / 86400_000)) };
   }
   return {
     active: false, kind: biz.plan_status ? 'ended' : 'trial_over',

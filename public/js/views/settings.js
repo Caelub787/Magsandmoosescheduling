@@ -196,7 +196,7 @@ export async function settingsView({ onLive }) {
   const plan = biz.plan;
   const planText = !plan ? '' : plan.kind === 'trial' ? `Free trial, ${plan.days_left} ${plan.days_left === 1 ? 'day' : 'days'} left`
     : plan.kind === 'paid' ? 'Your plan is active' : plan.kind === 'free' ? 'Free for this business' : 'Pick a plan to keep going';
-  const planCard = manager && plan ? h('a.card.link-card', { href: '/billing' },
+  const planCard = manager && plan && !plan.launch ? h('a.card.link-card', { href: '/billing' },
     h('div.row', { style: { gap: '14px' } },
       h('div.ico-round', icon('card')),
       h('div.grow', h('div.bold', 'Plan and billing'), h('div.small.muted', planText)),

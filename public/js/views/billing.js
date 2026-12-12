@@ -19,7 +19,10 @@ export async function billingView({ refresh, onLive }) {
 
   /* Where things stand */
   let status;
-  if (plan.kind === 'free') {
+  if (plan.kind === 'free' && plan.launch) {
+    status = statusCard('sparkle', 'Free right now', 'Everything is free to use for now. Enjoy!', 'teal');
+    return page(plan, status, null);
+  } else if (plan.kind === 'free') {
     status = statusCard('sparkle', 'Free for this business', 'This business doesn’t need a plan. Enjoy!', 'teal');
   } else if (plan.kind === 'trial') {
     status = statusCard('sparkle', `Free trial: ${plan.days_left} ${plan.days_left === 1 ? 'day' : 'days'} left`,

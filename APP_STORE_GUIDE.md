@@ -62,7 +62,7 @@ If iPhone is truly urgent, you can ask Apple for an expedited review (App Store 
 * **Store screenshots** already made, in `mobile/store/screenshots/`.
 * **Your Android upload key.** I sent it to you as files. Keep them safe, they go into GitHub secrets in step 6.
 
-**Heads up:** businesses that already existed got their 3 day trial starting the moment the trial update went live. If any of those are friends or people you want to keep free, flip on **Free** for them in Site admin.
+**Plans stay off until you add the RevenueCat keys in Render** (`REVENUECAT_APPLE_KEY` or `REVENUECAT_GOOGLE_KEY`). Until then everyone uses it for free, on the website too. The moment you add them, every business gets a fresh 3 day trial starting right then. If any of those are friends or people you want to keep free, flip on **Free** for them in Site admin.
 
 ---
 

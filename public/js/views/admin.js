@@ -5,11 +5,11 @@ import {
 const PLAN_NAMES = { small: 'Small team', medium: 'Growing team', large: 'Large team', huge: 'Huge team' };
 
 function planPill(p) {
-  if (p.kind === 'free') return h('span.pill.teal', h('span.dot'), 'Free');
+  if (p.kind === 'free') return h('span.pill.teal', h('span.dot'), p.launch ? 'Free for now' : 'Free');
   if (p.kind === 'trial') return h('span.pill.sun', h('span.dot'), `Trial, ${p.days_left}d left`);
   if (p.kind === 'paid') {
     return h('span.pill.teal', h('span.dot'),
-      `${PLAN_NAMES[p.tier] || 'Paid'}, ${p.period === 'yearly' ? 'yearly' : 'monthly'}${p.source === 'apple' ? ' (Apple)' : ' (card)'}`);
+      `${PLAN_NAMES[p.tier] || 'Paid'}, ${p.period === 'yearly' ? 'yearly' : 'monthly'}${p.source === 'google' ? ' (Google Play)' : ' (Apple)'}`);
   }
   return h('span.pill.coral', h('span.dot'), p.kind === 'ended' ? 'Plan ended' : 'Trial over');
 }
@@ -41,7 +41,9 @@ export async function adminView({ refresh, onLive }) {
   const list = h('div.card.flush',
     h('div', { style: { padding: '18px 20px 6px' } },
       h('h3', `All businesses (${data.businesses.length})`),
-      h('p.small.muted', `${counts.paid} paying · ${counts.trial} on a trial. Turn on Free to let a business use the app without paying.`)),
+      store.config.plans
+        ? h('p.small.muted', `${counts.paid} paying · ${counts.trial} on a trial. Turn on Free to let a business use the app without paying.`)
+        : h('p.small.muted', 'Plans are off until the store payment keys are added in Render, so every business is free for now. Once they’re added, every business gets a fresh 3 day trial.')),
     data.businesses.length ? h('div.list', data.businesses.map((b) => h('div.list-item.admin-biz',
       h('div.grow',
         h('div.title.ellipsis', b.name),
