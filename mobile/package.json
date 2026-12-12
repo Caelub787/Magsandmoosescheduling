@@ -3,14 +3,15 @@
   "private": true,
   "description": "The iPhone app. It opens the live site and adds push notifications and in app purchases.",
   "scripts": {
-    "sync": "cap sync ios"
+    "sync": "cap sync"
   },
   "dependencies": {
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.1.1",
     "@capacitor/ios": "^9.1.1",
     "@capacitor/push-notifications": "^9.0.2",
-    "@revenuecat/purchases-capacitor": "^15.2.0"
+    "@revenuecat/purchases-capacitor": "^15.2.0",
+    "@capacitor/android": "^9.1.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.1.1"

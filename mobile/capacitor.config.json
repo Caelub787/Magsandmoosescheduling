@@ -9,12 +9,20 @@
   "ios": {
     "contentInset": "never",
     "backgroundColor": "#f7f5f0",
-    "appendUserAgent": "ReedSchedulingApp",
     "limitsNavigationsToAppBoundDomains": false
   },
   "plugins": {
     "PushNotifications": {
-      "presentationOptions": ["badge", "sound", "alert"]
+      "presentationOptions": [
+        "badge",
+        "sound",
+        "alert"
+      ]
     }
+  },
+  "appendUserAgent": "ReedSchedulingApp",
+  "android": {
+    "backgroundColor": "#f7f5f0",
+    "allowMixedContent": false
   }
 }

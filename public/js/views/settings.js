@@ -1,9 +1,9 @@
 import {
   h, icon, api, store, isManager, busy, errorBox, field, toggle, segmented, toast, avatar, confirmDialog, copyText,
-  install, runInstall, signOut, go, browserZone,
+  signOut, go, browserZone,
   sheet,
 } from '../lib.js';
-import { isApp, pushPermission, turnOnPush } from '../native.js';
+import { isApp, pushPermission, turnOnPush, storeLinks } from '../native.js';
 
 export async function settingsView({ onLive }) {
   // Never redraw this page on its own, so nothing you're typing gets wiped out.
@@ -94,17 +94,15 @@ export async function settingsView({ onLive }) {
   h('div.card-title', h('h3', icon('lock'), 'Password')),
   h('div.stack', wErr, field('Current password', cur), field('New password', nxt), h('div.row.end', wSave)));
 
-  /* Install */
-  const installCard = h('div.card.install-card',
+  /* Get the app (website only) */
+  const links = storeLinks('a.btn.primary.sm');
+  const installCard = links.length ? h('div.card.install-card',
     h('div.row', { style: { alignItems: 'flex-start', gap: '14px' } },
       h('div.ico', h('img', { src: '/icons/icon.svg', alt: '' })),
       h('div.grow.stack.tight',
         h('h3', 'Get the app'),
-        h('p.small', { style: { color: 'var(--ink-2)' } }, 'Install it on your phone or computer so it opens like a regular app, right from your home screen.'),
-        h('div', h('button.btn.primary.sm', { type: 'button', onclick: runInstall }, icon('download'), 'Install')))));
-  const syncInstall = () => installCard.classList.toggle('hide', isApp || !install.available);
-  install.listeners.add(syncInstall);
-  syncInstall();
+        h('p.small', { style: { color: 'var(--ink-2)' } }, 'Get the app on your phone to see your shifts and get a heads up when the schedule changes.'),
+        h('div.row.wrap', { style: { gap: '6px' } }, links)))) : null;
 
   /* Calendar */
   const calUrl = biz.me.calendar_url;
@@ -250,7 +248,7 @@ function deleteAccount() {
       },
     },
     h('p', 'This removes your account and everything in it right away. It can’t be undone.'),
-    owned.length ? h('div.form-note.warn', `You own ${owned.map((b) => b.name).join(', ')}. ${owned.length === 1 ? 'That business' : 'Those businesses'} and ${owned.length === 1 ? 'its' : 'their'} whole schedule will be deleted too, for everyone. Any plan paid on the website is canceled. If you pay through Apple, also cancel in your iPhone’s Settings > your name > Subscriptions.`) : null,
+    owned.length ? h('div.form-note.warn', `You own ${owned.map((b) => b.name).join(', ')}. ${owned.length === 1 ? 'That business' : 'Those businesses'} and ${owned.length === 1 ? 'its' : 'their'} whole schedule will be deleted too, for everyone. If you pay for a plan, cancel it first: on iPhone in Settings > your name > Subscriptions, on Android in the Google Play Store app > Payments and subscriptions.`) : null,
     err,
     field('Type your password to confirm', pw)),
     foot: [h('button.btn.ghost', { type: 'button', onclick: () => s.close() }, 'Keep my account'), go2],

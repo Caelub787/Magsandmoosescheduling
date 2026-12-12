@@ -509,53 +509,6 @@ export function empty({ pic = 'calendar', title, text, action }) {
   return h('div.empty', art(pic), h('h3', title), text ? h('p', text) : null, action || null);
 }
 
-/* ---------- Install (PWA) ---------- */
-
-export const install = {
-  prompt: null,
-  listeners: new Set(),
-  get standalone() {
-    return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  },
-  get ios() {
-    return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  },
-  get available() {
-    return !this.standalone && (Boolean(this.prompt) || this.ios);
-  },
-};
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  install.prompt = e;
-  install.listeners.forEach((fn) => fn());
-});
-window.addEventListener('appinstalled', () => {
-  install.prompt = null;
-  install.listeners.forEach((fn) => fn());
-  toast('Installed! You can open it from your home screen.');
-});
-
-export async function runInstall() {
-  if (install.prompt) {
-    install.prompt.prompt();
-    await install.prompt.userChoice.catch(() => {});
-    install.prompt = null;
-    install.listeners.forEach((fn) => fn());
-    return;
-  }
-  sheet({
-    title: 'Add to your home screen',
-    body: h('div.stack',
-      h('p.muted', 'On iPhone and iPad it only takes a few taps in Safari:'),
-      h('ol.ios-steps',
-        h('li', h('span', 'Tap the ', h('span.kbd', icon('share'), 'Share'), ' button at the bottom of Safari')),
-        h('li', h('span', 'Scroll down and tap ', h('span.kbd', icon('addbox'), 'Add to Home Screen'))),
-        h('li', h('span', 'Tap ', h('b', 'Add'), '. That’s it!'))
-      )
-    ),
-  });
-}
-
 /* ---------- Navigation & session ---------- */
 
 export function go(path, { replace = false } = {}) {

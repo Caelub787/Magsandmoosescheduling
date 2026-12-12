@@ -1,8 +1,10 @@
-// Things that only happen inside the iPhone app: push notifications and paying through Apple.
-// On the website none of this runs.
+// Things that only happen inside the phone apps (iPhone and Android): push notifications and
+// paying through Apple or Google Play. In a web browser none of this runs.
 import { api, store, go, h, icon, sheet, busy } from './lib.js';
 
 export const isApp = /ReedSchedulingApp/.test(navigator.userAgent);
+export const isAndroid = isApp && /Android/i.test(navigator.userAgent);
+export const storeName = isAndroid ? 'Google Play' : 'Apple';
 
 let core = null;
 const plugins = new Map();
@@ -25,7 +27,7 @@ async function pushPlugin() {
     pushListening = true;
     await P.addListener('registration', ({ value }) => {
       localStorage.setItem('push-token', value);
-      if (store.user) api('/me/devices', { method: 'POST', body: { token: value } }).catch(() => {});
+      if (store.user) api('/me/devices', { method: 'POST', body: { token: value, platform: isAndroid ? 'android' : 'ios' } }).catch(() => {});
     });
     await P.addListener('registrationError', (e) => console.warn('Push setup failed', e));
     // Tapping a notification opens the page it's about.
@@ -82,15 +84,15 @@ export async function forgetDevice() {
   if (isApp && token) await api('/me/devices/remove', { method: 'POST', body: { token } }).catch(() => {});
 }
 
-/* ---------- Paying through Apple ---------- */
+/* ---------- Paying through Apple or Google Play (RevenueCat handles both) ---------- */
 
 let configuredFor = null;
 async function purchases(appUserId) {
   const P = await plugin('Purchases');
-  if (!P) throw new Error('Not in the app.');
-  if (!store.config.iap?.key) throw new Error('Buying in the app isn’t available right now.');
+  const key = isAndroid ? store.config.iap?.google : store.config.iap?.apple;
+  if (!P || !key) throw new Error('Buying in the app isn’t available right now.');
   if (!configuredFor) {
-    await P.configure({ apiKey: store.config.iap.key, appUserID: appUserId });
+    await P.configure({ apiKey: key, appUserID: appUserId });
   } else if (configuredFor !== appUserId) {
     await P.logIn({ appUserID: appUserId });
   }
@@ -98,34 +100,51 @@ async function purchases(appUserId) {
   return P;
 }
 
-// Apple's own prices, in the person's currency.
-export async function appleProducts(appUserId, ids) {
+export const canBuyInApp = () => isApp && Boolean(isAndroid ? store.config.iap?.google : store.config.iap?.apple);
+
+// The plans from the store, with prices in the person's own currency. Keyed by package name, like small_monthly.
+export async function storePackages(appUserId) {
   const P = await purchases(appUserId);
-  const { products } = await P.getProducts({ productIdentifiers: ids });
-  return new Map((products || []).map((p) => [p.identifier, p]));
+  const { current, all } = await P.getOfferings();
+  const offering = current || all?.default || Object.values(all || {})[0];
+  if (!offering) throw new Error('No plans were found in the store yet.');
+  return new Map((offering.availablePackages || []).map((p) => [p.identifier, p]));
 }
 
-export async function appleBuy(appUserId, product) {
+export async function storeBuy(appUserId, aPackage) {
   const P = await purchases(appUserId);
   try {
-    await P.purchaseStoreProduct({ product });
+    await P.purchasePackage({ aPackage });
     return true;
   } catch (err) {
-    if (err?.userCancelled || err?.code === '1' || /cancel/i.test(err?.message || '')) return false;
-    throw new Error(err?.message || 'Apple couldn’t finish the purchase. Please try again.');
+    if (err?.userCancelled || err?.code === '1' || err?.code === 1 || /cancel/i.test(err?.message || '')) return false;
+    throw new Error(err?.message || 'The store couldn’t finish the purchase. Please try again.');
   }
 }
 
-export async function appleRestore(appUserId) {
+export async function storeRestore(appUserId) {
   const P = await purchases(appUserId);
   await P.restorePurchases();
 }
 
-export async function appleManage(appUserId) {
+// Open the phone's own page for managing or canceling the plan.
+export async function storeManage(appUserId) {
+  let url = null;
   try {
     const P = await purchases(appUserId);
-    await P.showManageSubscriptions();
-  } catch {
-    location.href = 'itms-apps://apps.apple.com/account/subscriptions';
-  }
+    url = (await P.getCustomerInfo())?.customerInfo?.managementURL || null;
+  } catch { /* fall back below */ }
+  location.href = url || (isAndroid
+    ? 'https://play.google.com/store/account/subscriptions?package=com.reedscheduling.app'
+    : 'itms-apps://apps.apple.com/account/subscriptions');
+}
+
+// Links to the app in the stores, for anyone on the website. Empty until the store links are set on the server.
+export function storeLinks(cls = 'a.btn.sm') {
+  if (isApp) return [];
+  const s = store.config.stores || {};
+  return [
+    s.apple ? h(cls, { href: s.apple, target: '_blank', rel: 'noopener' }, 'App Store') : null,
+    s.google ? h(cls, { href: s.google, target: '_blank', rel: 'noopener' }, 'Google Play') : null,
+  ].filter(Boolean);
 }

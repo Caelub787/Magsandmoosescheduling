@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ReedScheduling</string>
+    <string name="title_activity_main">ReedScheduling</string>
+    <string name="package_name">com.reedscheduling.app</string>
+    <string name="custom_url_scheme">com.reedscheduling.app</string>
+</resources>

@@ -32,9 +32,10 @@ export async function adminView({ refresh, onLive }) {
   const setup = h('div.card',
     h('div.card-title', h('h3', icon('settings'), 'What’s connected')),
     h('div.stack.tight.small',
-      check(s.stripe, 'Card payments on the website (Stripe)'),
-      check(s.apple && s.appleServer, 'Payments in the iPhone app (RevenueCat)'),
-      check(s.push, 'iPhone notifications (Apple push key)'),
+      check(s.apple && s.storeServer, 'Payments in the iPhone app (RevenueCat + Apple)'),
+      check(s.google && s.storeServer, 'Payments in the Android app (RevenueCat + Google Play)'),
+      check(s.pushApple, 'iPhone notifications (Apple push key)'),
+      check(s.pushGoogle, 'Android notifications (Firebase)'),
       check(s.email, 'Emails (Brevo)')));
 
   const list = h('div.card.flush',

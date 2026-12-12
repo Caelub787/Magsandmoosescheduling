@@ -1,5 +1,5 @@
 import {
-  h, icon, api, store, loadBusiness, isManager, install, runInstall, popMenu, avatar, go, toast, sheetOpen, CLIENT_ID,
+  h, icon, api, store, loadBusiness, isManager, popMenu, avatar, go, toast, sheetOpen, CLIENT_ID,
 } from './lib.js';
 import * as auth from './views/auth.js';
 import { setupView } from './views/setup.js';
@@ -11,7 +11,7 @@ import { settingsView } from './views/settings.js';
 import { availabilityView } from './views/availability.js';
 import { adminView } from './views/admin.js';
 import { billingView } from './views/billing.js';
-import { isApp, startNative } from './native.js';
+import { isApp, startNative, storeLinks } from './native.js';
 
 const root = document.getElementById('app');
 
@@ -77,10 +77,8 @@ function buildShell() {
   const tabLinks = items.filter((x) => !x[3]).map(([href, ic, label]) => h('a', { href, 'data-path': href }, icon(ic), label));
   const main = h('main.main', { id: 'main' });
 
-  const installBtn = h('button.btn.soft.block', { type: 'button', onclick: runInstall }, icon('download'), 'Install the app');
-  const syncInstall = () => installBtn.classList.toggle('hide', isApp || !install.available);
-  install.listeners.add(syncInstall);
-  syncInstall();
+  const links = storeLinks('a.btn.soft.sm');
+  const installBtn = links.length ? h('div.stack.tight', h('div.tiny.muted', 'Get the app on your phone'), h('div.row.wrap', { style: { gap: '6px' } }, links)) : null;
 
   const bizBtn = h('button.biz-switch', { type: 'button', onclick: (e) => switchBusiness(e.currentTarget) },
     h('div.grow',

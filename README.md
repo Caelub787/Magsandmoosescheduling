@@ -17,11 +17,10 @@ A friendly scheduling app for small teams. Works on phones and computers, and ca
 * Optional reminder emails 12 or 24 hours before each shift
 * Employees see their next shift, their week, and who's working with them
 * Calendar sync so shifts show up in Google Calendar, Apple Calendar or Outlook
-* Works offline for viewing, and installs to the home screen
-* **iPhone app** (in `mobile/`) with push notifications for new schedules, changes, time off answers and shift reminders
-* **Plans:** anyone can sign up and start a business with a 3 day free trial. After that the owner picks a plan by team size ($25, $40, $75 or $150 a month, 5% off yearly). Pay by card on the website (Stripe) or through Apple in the iPhone app. The site admin can make any business free
+* **iPhone and Android apps** (in `mobile/`) with push notifications for new schedules, changes, time off answers and shift reminders
+* **Plans:** anyone can sign up and start a business with a 3 day free trial. After that the owner picks a plan by team size ($25, $40, $75 or $150 a month, 5% off yearly). Plans are bought in the app through Apple or Google Play. The site admin can make any business free
 
-**Getting it on the App Store:** see [APP_STORE_GUIDE.md](APP_STORE_GUIDE.md) for every step.
+**Getting it on the App Store and Google Play:** see [APP_STORE_GUIDE.md](APP_STORE_GUIDE.md) for every step.
 
 Everything below is free.
 
@@ -72,13 +71,14 @@ Add these in Render under your service's **Environment** tab:
 | `APP_NAME` | Renames the app everywhere, including emails. Default is "ReedScheduling" |
 | `RESEND_API_KEY` | Use Resend instead of Brevo (needs your own domain) |
 | `APP_URL` | Your own web address if you connect a custom domain |
-| `SUPPORT_EMAIL` | Shown on the Privacy, Terms and Support pages (Apple needs a way to reach you) |
-| `STRIPE_SECRET_KEY` | Card payments on the website |
-| `STRIPE_WEBHOOK_SECRET` | Lets Stripe tell the app when someone pays or cancels |
+| `SUPPORT_EMAIL` | Shown on the Privacy, Terms, Support and Delete account pages (Apple and Google need a way to reach you) |
 | `REVENUECAT_APPLE_KEY` | Payments in the iPhone app (the public key that starts with `appl_`) |
-| `REVENUECAT_SECRET_KEY` | Lets the server check iPhone payments |
+| `REVENUECAT_GOOGLE_KEY` | Payments in the Android app (the public key that starts with `goog_`) |
+| `REVENUECAT_SECRET_KEY` | Lets the server check payments from both stores |
 | `REVENUECAT_WEBHOOK_AUTH` | A password you make up, also typed into RevenueCat's webhook settings |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_KEY` | iPhone push notifications (`APNS_KEY` is the whole text of the .p8 file) |
+| `FIREBASE_SERVICE_ACCOUNT` | Android push notifications (the whole text of the Firebase service account .json file) |
+| `APP_STORE_URL`, `PLAY_STORE_URL` | Links to the app in each store, so people who open the link in a browser get download buttons |
 
 [APP_STORE_GUIDE.md](APP_STORE_GUIDE.md) walks through getting each of these.
 
@@ -93,13 +93,9 @@ Render's free plan falls asleep after 15 minutes with nobody using it, and a sle
 
 That keeps the app awake (it also makes it open faster for everyone). One app running all month fits inside Render's free hours.
 
-## Installing the app on a phone or computer
+## Getting the app
 
-* **iPhone / iPad:** open the site in Safari, tap **Share**, then **Add to Home Screen**
-* **Android:** open in Chrome, tap the **Install** prompt (or menu, then **Install app**)
-* **Windows / Mac:** open in Chrome or Edge, click the install icon in the address bar, or use **Install the app** in the sidebar
-
-Updates install themselves. Whenever you deploy a change, the app picks it up the next time it's opened.
+People use ReedScheduling through the iPhone and Android apps (see [APP_STORE_GUIDE.md](APP_STORE_GUIDE.md)). The apps load this server, so whenever you deploy a change, both apps pick it up the next time they're opened. No new store review needed unless the `mobile/` folder changes.
 
 ## How the schedule works
 
@@ -128,14 +124,15 @@ Then open http://localhost:3000
   * `api.js` all the app's data routes
   * `email.js` email sending and the email designs
   * `schema.sql` the database tables
-  * `billing.js` plans, the free trial, Stripe and Apple payments
-  * `push.js` iPhone push notifications
+  * `billing.js` plans, the free trial, and Apple and Google Play payments (through RevenueCat)
+  * `push.js` iPhone and Android push notifications
   * `legal.js` the Privacy, Terms and Support pages
 * `public/` the app people see (plain JavaScript, no build step)
   * `js/views/` one file per page
   * `css/app.css` all the styling
   * `sw.js` makes it installable and work offline
-  * `js/native.js` the parts that only run in the iPhone app
-* `mobile/` the iPhone app (Capacitor). It opens the live site and adds notifications and Apple payments
-  * `store/screenshots/` ready made App Store screenshots
+  * `js/native.js` the parts that only run in the phone apps
+* `mobile/` the iPhone and Android apps (Capacitor). They open the live server and add notifications and store payments
+  * `store/` ready made screenshots and Google Play images
 * `.github/workflows/ios.yml` builds the iPhone app in the cloud and sends it to TestFlight
+* `.github/workflows/android.yml` builds the Android app in the cloud for Google Play

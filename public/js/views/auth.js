@@ -1,7 +1,7 @@
 import {
-  h, icon, api, store, busy, errorBox, field, afterSignIn, go, install, runInstall, signOut,
+  h, icon, api, store, busy, errorBox, field, afterSignIn, go, signOut,
 } from '../lib.js';
-import { isApp } from '../native.js';
+import { isApp, storeLinks } from '../native.js';
 
 const brand = (cls = '') => h(`a.brand${cls}`, { href: '/' }, h('img', { src: '/icons/icon.svg', alt: '' }), store.config.appName);
 
@@ -31,10 +31,7 @@ function authLayout(children) {
 /* ---------- Landing ---------- */
 
 export function landing() {
-  const installLink = h('button.link-btn', { type: 'button', onclick: runInstall }, 'Install the app');
-  const sync = () => installLink.classList.toggle('hide', isApp || !install.available);
-  install.listeners.add(sync);
-  sync();
+  const appLinks = storeLinks('a.btn');
 
   // A small, honest picture of the real schedule screen.
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
@@ -57,18 +54,18 @@ export function landing() {
     h('main.landing2-main',
       h('div.landing2-copy',
         h('h1', 'Work schedules for small teams'),
-        h('p', 'Build the week from the shifts you use all the time, post it, and everyone gets their hours by email. They can check it on their phone whenever they need to.'),
+        h('p', 'Build the week from the shifts you use all the time, post it, and everyone gets their shifts on their phone with a heads up when anything changes.'),
         h('div.row.wrap', { style: { gap: '16px', marginTop: '26px' } },
           h('a.btn.primary', { href: '/signup' }, 'Create an account'),
           h('a', { href: '/login' }, 'Sign in')),
-        // Prices only on the website (the iPhone app shows Apple's prices on its own plan page).
-        isApp ? null : h('p.small', { style: { marginTop: '22px', color: 'var(--ink-2)' } },
-          h('b', `Free for ${store.config.trialDays || 3} days`), ', no card needed. Then plans start at $25 a month.'),
+        h('p.small', { style: { marginTop: '22px', color: 'var(--ink-2)' } },
+          h('b', `Free for ${store.config.trialDays || 3} days`), ', no card needed.'),
+        appLinks.length ? h('div.row.wrap', { style: { gap: '8px', marginTop: '14px' } }, appLinks) : null,
         h('p.small.muted', { style: { marginTop: '14px' } },
           'Got an invite from your manager? Use the link in that email, or create an account with the same email address.')),
       demo),
     h('footer.landing2-foot', h('span', store.config.appName),
-      h('span.row', { style: { gap: '14px' } }, h('a', { href: '/privacy', target: '_blank' }, 'Privacy'), h('a', { href: '/terms', target: '_blank' }, 'Terms'), h('a', { href: '/support', target: '_blank' }, 'Support'), installLink)));
+      h('span.row', { style: { gap: '14px' } }, h('a', { href: '/privacy', target: '_blank' }, 'Privacy'), h('a', { href: '/terms', target: '_blank' }, 'Terms'), h('a', { href: '/support', target: '_blank' }, 'Support'))));
 }
 
 /* ---------- Sign in ---------- */

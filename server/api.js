@@ -8,9 +8,8 @@ import { APP_NAME, appUrl, isAdminEmail } from './config.js';
 import { openStream, notifyBusiness, notifyUser, stamp } from './live.js';
 import { fillWeek } from './autofill.js';
 import {
-  TIERS, PERIODS, TRIAL_DAYS, tierByKey, tierFor, appleProductId, appUserId, stripeReady, appleReady,
-  loadPlan, publicPlan, peopleCount, checkRoom, startCheckout, changeStripePlan, billingPortal, cancelStripe,
-  syncApple, revenueCatServerReady, businessesOwnedBy, planState, ownerEmail,
+  TIERS, TRIAL_DAYS, tierFor, packageId, appUserId, storeReady, loadPlan, publicPlan, peopleCount, checkRoom,
+  syncStore, revenueCatServerReady, businessesOwnedBy, planState, ownerEmail,
 } from './billing.js';
 import { pushLater, pushReady } from './push.js';
 
@@ -127,8 +126,9 @@ api.get('/config', (req, res) => {
     appName: APP_NAME,
     email: Boolean(emailProvider()),
     trialDays: TRIAL_DAYS,
-    // Only the public RevenueCat key (meant to live inside the app). Never the secret one.
-    iap: appleReady() ? { key: process.env.REVENUECAT_APPLE_KEY } : null,
+    // Only the public RevenueCat keys (meant to live inside the apps). Never the secret one.
+    iap: storeReady() ? { apple: process.env.REVENUECAT_APPLE_KEY || null, google: process.env.REVENUECAT_GOOGLE_KEY || null } : null,
+    stores: { apple: process.env.APP_STORE_URL || null, google: process.env.PLAY_STORE_URL || null },
     push: pushReady(),
   });
 });
@@ -235,7 +235,6 @@ api.post('/me/delete', authLimit, async (req, res) => {
   const row = await one('SELECT password_hash FROM users WHERE id = $1', [user.id]);
   if (!(await verifyPassword(String(req.body.password || ''), row.password_hash))) throw bad('That password isn’t right.');
   const owned = await businessesOwnedBy(user.id);
-  for (const b of owned) await cancelStripe(b);
   await tx(async (t) => {
     if (owned.length) await t.q('DELETE FROM businesses WHERE id = ANY($1::int[])', [owned.map((b) => b.id)]);
     await t.q('DELETE FROM users WHERE id = $1', [user.id]);
@@ -248,18 +247,22 @@ api.post('/me/delete', authLimit, async (req, res) => {
 // The iPhone app tells us where to send push notifications.
 api.post('/me/devices', async (req, res) => {
   const user = requireUser(req);
-  const token = str(req.body.token, 200);
-  if (!/^[0-9a-fA-F]{32,200}$/.test(token)) throw bad('That device token doesn’t look right.');
+  const platform = req.body.platform === 'android' ? 'android' : 'ios';
+  const token = str(req.body.token, 400);
+  // iPhone tokens are hex. Android (Firebase) tokens are longer and use letters, numbers, : - and _.
+  const ok = platform === 'ios' ? /^[0-9a-fA-F]{32,200}$/.test(token) : /^[\w:-]{20,400}$/.test(token);
+  if (!ok) throw bad('That device token doesn’t look right.');
   await q(
-    `INSERT INTO devices (token, user_id, platform, updated_at) VALUES ($1, $2, 'ios', now())
-     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = now()`,
-    [token.toLowerCase(), user.id]
+    `INSERT INTO devices (token, user_id, platform, updated_at) VALUES ($1, $2, $3, now())
+     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform, updated_at = now()`,
+    [platform === 'ios' ? token.toLowerCase() : token, user.id, platform]
   );
   res.json({ ok: true });
 });
 
 api.post('/me/devices/remove', async (req, res) => {
-  await q('DELETE FROM devices WHERE token = $1', [str(req.body.token, 200).toLowerCase()]);
+  const token = str(req.body.token, 400);
+  await q('DELETE FROM devices WHERE token = $1 OR token = $2', [token, token.toLowerCase()]);
   res.json({ ok: true });
 });
 
@@ -446,7 +449,6 @@ api.patch('/b/:bid', async (req, res) => {
 
 api.delete('/b/:bid', async (req, res) => {
   if (req.member.access !== 'owner') throw new HttpError(403, 'Only the owner can delete the business.');
-  await cancelStripe(req.biz);
   await q('DELETE FROM businesses WHERE id = $1', [req.biz.id]);
   res.json({ ok: true, businesses: await memberships(req.user.id) });
 });
@@ -1238,52 +1240,18 @@ api.get('/b/:bid/billing', async (req, res) => {
     plan: publicPlan(req.plan, people),
     tiers: TIERS.map((t) => ({
       key: t.key, name: t.name, label: t.label, max: Number.isFinite(t.max) ? t.max : null,
-      monthly: t.monthly, yearly: t.yearly,
-      apple: { monthly: appleProductId(t.key, 'monthly'), yearly: appleProductId(t.key, 'yearly') },
+      packages: { monthly: packageId(t.key, 'monthly'), yearly: packageId(t.key, 'yearly') },
     })),
     people,
     fits: tierFor(people).key,
-    stripe: stripeReady(),
-    apple: appleReady() ? { userId: appUserId(req.biz.id) } : null,
-    hasStripe: Boolean(req.biz.stripe_customer),
+    store: storeReady() ? { userId: appUserId(req.biz.id) } : null,
   });
 });
 
-function planChoice(req, people) {
-  const t = tierByKey(req.body.tier);
-  const period = PERIODS.includes(req.body.period) ? req.body.period : null;
-  if (!t || !period) throw bad('Pick a plan first.');
-  if (people > t.max) throw bad(`You have ${people} people on your team, so you need a bigger plan than ${t.name}.`);
-  return { tier: t.key, period };
-}
-
-// Website: pay with a card through Stripe. If they already pay on the website, switch the plan instead.
-api.post('/b/:bid/billing/checkout', async (req, res) => {
-  requireOwner(req);
-  if (!stripeReady()) throw bad('Card payments aren’t set up on the website yet.');
-  const { tier, period } = planChoice(req, await peopleCount(req.biz.id));
-  if (req.plan.kind === 'paid' && req.plan.source === 'apple') {
-    throw bad('You pay through Apple right now. Change your plan in the iPhone app, or cancel it there first.');
-  }
-  if (req.plan.kind === 'paid' && req.plan.source === 'stripe' && req.biz.stripe_sub) {
-    await changeStripePlan({ biz: req.biz, tier, period });
-    return res.json({ changed: true });
-  }
-  const url = await startCheckout({ biz: req.biz, tier, period, email: req.user.email, baseUrl: appUrl(req) });
-  res.json({ url });
-});
-
-// Website: change the card, see receipts, or cancel.
-api.post('/b/:bid/billing/portal', async (req, res) => {
-  requireOwner(req);
-  if (!stripeReady() || !req.biz.stripe_customer) throw bad('There’s nothing to manage on the website yet.');
-  res.json({ url: await billingPortal({ biz: req.biz, baseUrl: appUrl(req) }) });
-});
-
-// iPhone app: after buying or restoring, check with Apple (through RevenueCat) and save the plan.
-api.post('/b/:bid/billing/apple/sync', async (req, res) => {
-  if (!revenueCatServerReady()) throw bad('Apple payments aren’t set up on the server yet.');
-  const fresh = await syncApple(req.biz.id);
+// After buying or restoring in the app, check with the store (through RevenueCat) and save the plan.
+api.post('/b/:bid/billing/sync', async (req, res) => {
+  if (!revenueCatServerReady()) throw bad('Payments aren’t set up on the server yet.');
+  const fresh = await syncStore(req.biz.id);
   const plan = fresh ? planState(fresh, await ownerEmail(req.biz.id)) : req.plan;
   res.json({ plan: publicPlan(plan, await peopleCount(req.biz.id)) });
 });
@@ -1312,7 +1280,10 @@ api.get('/admin', async (req, res) => {
   }));
   res.json({
     businesses,
-    setup: { stripe: stripeReady(), apple: appleReady(), appleServer: revenueCatServerReady(), push: pushReady(), email: Boolean(emailProvider()) },
+    setup: {
+      apple: Boolean(process.env.REVENUECAT_APPLE_KEY), google: Boolean(process.env.REVENUECAT_GOOGLE_KEY),
+      storeServer: revenueCatServerReady(), ...pushReady.detail(), email: Boolean(emailProvider()),
+    },
   });
 });
 
