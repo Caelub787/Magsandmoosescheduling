@@ -2,6 +2,7 @@ import {
   h, icon, api, store, isManager, roleById, memberById, templateById, toast, busy, errorBox, field, sheet, confirmDialog,
   popMenu, avatar, roleTag, cvar, empty, toggle, segmented, shiftColor, shiftCheck, availCtx, dayToggles, loadBusiness, morph,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, DAY_SHORT,
+  noteButton,
 } from '../lib.js';
 import { applyTemplateSheet } from './templates.js';
 import { dayNotes, openSlots } from '../rules.js';
@@ -333,6 +334,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const content = [
       h('div.t', fmtRange(x)), role ? h('div.r.ellipsis', role.name) : tpl ? h('div.r.ellipsis', tpl.name) : null,
       level ? h('span.chip-flag', { 'aria-label': 'Problem with this shift' }, icon('alert')) : null,
+      x.notes ? noteButton(x.notes) : null,
     ];
     const style = { '--c': cvar(color), ...(s.seen.has(x.id) ? { animation: 'none' } : {}) };
     const el = h('button.shift-chip', {

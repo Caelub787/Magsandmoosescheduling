@@ -1101,3 +1101,36 @@ a.trial-strip:hover { filter: brightness(.98); }
 
 /* Inside the iPhone app, pages without the top bar keep clear of the clock and notch. */
 .in-app .auth-plain, .in-app .landing2 { padding-top: var(--safe-t); }
+
+/* Shift notes: a little clipboard on the shift, tap it to see the note */
+.note-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none; cursor: pointer;
+  width: 30px; height: 30px; border-radius: 9px; background: #fff7dc; color: #9a6a00;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .08); transition: transform .15s var(--ease), background .15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.note-btn svg { width: 17px; height: 17px; stroke-width: 2.2; }
+.note-btn:hover { background: #ffefb8; }
+.note-btn:active { transform: scale(.92); }
+.note-btn:focus-visible { outline: 2px solid var(--teal-500); outline-offset: 2px; }
+/* On a shift in the schedule: tucked in the corner */
+.shift-chip .note-btn { position: absolute; right: 5px; bottom: 5px; width: 22px; height: 22px; border-radius: 7px; }
+.shift-chip .note-btn svg { width: 14px; height: 14px; }
+.shift-chip:has(.note-btn) { padding-right: 30px; }
+/* On the big "next shift" card */
+.next-shift .note-btn { width: auto; height: auto; padding: 5px 12px; border-radius: 999px; background: #fff; color: var(--teal-800, #0d6f67); font-weight: 800; font-size: 13.5px; }
+.next-shift .note-btn svg { width: 15px; height: 15px; }
+
+.note-pop {
+  position: fixed; z-index: 90; width: min(300px, calc(100vw - 16px)); padding: 12px 14px 14px;
+  background: #fffaf0; border: 1px solid #f3e2b3; border-radius: 14px; box-shadow: var(--shadow, 0 10px 30px rgba(0, 0, 0, .15));
+  animation: pop .22s var(--ease) both; transform-origin: top center;
+}
+.note-pop.above { transform-origin: bottom center; }
+.note-pop-head { display: flex; align-items: center; gap: 6px; font-weight: 900; font-size: 13px; color: #9a6a00; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.note-pop-head svg { width: 16px; height: 16px; }
+.note-pop p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: 15px; line-height: 1.45; }
+.shift-chip:has(.chip-flag) .note-btn { top: 4px; bottom: auto; right: 29px; }
+.shift-chip:has(.chip-flag):has(.note-btn) { padding-right: 54px; }
+.next-shift .meta .note-btn { background: #fff; color: var(--teal-700); padding: 5px 12px 5px 10px; }
+.next-shift .meta .note-btn span { background: none; padding: 0; border-radius: 0; }

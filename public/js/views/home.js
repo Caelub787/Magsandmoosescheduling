@@ -1,6 +1,7 @@
 import {
   h, icon, api, store, isManager, segmented, roleById, memberById, avatar, roleTag, cvar, copyText, loadBusiness, shiftColor,
   todayKey, addDays, weekStartOf, fmtDate, fmtWeek, fmtRange, fmtTime, fmtHours, shiftHours, parseKey, relativeDay, greeting, DAY_SHORT,
+  noteButton,
 } from '../lib.js';
 import { shiftDetails, shiftEditor } from './schedule.js';
 import { inviteSheet } from './team.js';
@@ -30,6 +31,7 @@ function shiftLine(x, { showPerson = false } = {}) {
     h('div.grow',
       h('div.bold', showPerson ? m?.name : fmtRange(x, false)),
       h('div.small.muted', showPerson ? fmtRange(x) : [x.day < todayKey() ? 'Done' : null, role?.name, fmtHours(shiftHours(x))].filter(Boolean).join(' · '))),
+    x.notes ? noteButton(x.notes) : null,
     showPerson ? roleTag(role) : h('button.btn.icon.ghost.sm', { type: 'button', 'aria-label': 'Details', onclick: () => shiftDetails(x) }, icon('right')));
 }
 
@@ -54,8 +56,8 @@ function nextShiftCard(mine, past = []) {
     h('div.meta',
       h('span', fmtHours(shiftHours(next))),
       role ? h('span', role.name) : null,
-      next.break_minutes ? h('span', `${next.break_minutes} min break`) : null),
-    next.notes ? h('p', { style: { marginTop: '12px', opacity: '.95' } }, next.notes) : null);
+      next.break_minutes ? h('span', `${next.break_minutes} min break`) : null,
+      next.notes ? noteButton(next.notes, { label: 'Note' }) : null));
 }
 
 function calendarCard() {

@@ -73,6 +73,7 @@ const ICONS = {
   star: '<path d="m12 3 2.7 5.6 6.1.8-4.4 4.3 1 6.1L12 17l-5.4 2.8 1-6.1-4.4-4.3 6.1-.8L12 3z"/>',
   grip: '<circle cx="9" cy="6" r="1.2"/><circle cx="15" cy="6" r="1.2"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><circle cx="9" cy="18" r="1.2"/><circle cx="15" cy="18" r="1.2"/>',
   shield: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3z"/><path d="m9 12 2 2 4-4"/>',
+  clip: '<path d="M9 4H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2" width="6" height="4" rx="1.2"/><path d="M9 12h6M9 16h4"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M9 7V4h6v3"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m14 6 4 4"/>',
@@ -488,6 +489,55 @@ export function popMenu(anchor, items) {
     document.addEventListener('pointerdown', outside, true);
     window.addEventListener('scroll', closeIt, true);
     window.addEventListener('resize', closeIt);
+  });
+}
+
+/* ---------- Shift notes ---------- */
+
+// A little clipboard on a shift that has a note. Tap it to see the note.
+// It's a span (not a button) so it can sit inside shift buttons; it keeps its taps to itself.
+export function noteButton(text, { label = '' } = {}) {
+  const el = h('span.note-btn', { role: 'button', tabindex: '0', 'aria-label': 'See the note for this shift', title: 'See the note' },
+    icon('clip'), label ? h('span', label) : null);
+  const open = (e) => { e.stopPropagation(); e.preventDefault(); notePop(el, text); };
+  el.addEventListener('click', open);
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') open(e); });
+  // Don't start dragging the shift from here.
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  return el;
+}
+
+function notePop(anchor, text) {
+  const was = document.querySelector('.note-pop');
+  was?.close?.();
+  if (was?.anchor === anchor) return; // a second tap closes it
+  const pop = h('div.note-pop', { role: 'dialog', 'aria-label': 'Shift note' },
+    h('div.note-pop-head', icon('clip'), 'Note'),
+    h('p', text));
+  pop.anchor = anchor;
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const ht = pop.offsetHeight;
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+  let top = r.bottom + 8;
+  if (top + ht > innerHeight - 8) { top = Math.max(8, r.top - ht - 8); pop.classList.add('above'); }
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+  const outside = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) pop.close(); };
+  const key = (e) => { if (e.key === 'Escape') pop.close(); };
+  pop.close = () => {
+    pop.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', key);
+    window.removeEventListener('scroll', pop.close, true);
+    window.removeEventListener('resize', pop.close);
+  };
+  setTimeout(() => {
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', key);
+    window.addEventListener('scroll', pop.close, true);
+    window.addEventListener('resize', pop.close);
   });
 }
 
