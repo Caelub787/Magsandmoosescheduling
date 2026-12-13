@@ -896,7 +896,7 @@ button.link-card { width: 100%; text-align: left; font: inherit; cursor: pointer
 .ico-round.sun { background: var(--sun-50); color: var(--sun-700, #a16207); }
 
 /* ============ Open shifts and drag and drop ============ */
-.main:has(.page-wide) { max-width: 1680px; }
+.main.wide, .main:has(.page-wide) { max-width: none; padding-left: clamp(16px, 2vw, 28px); padding-right: clamp(16px, 2vw, 28px); }
 .week-grid tr.open-row td { background: #fbfaf6; border-bottom: 2px dashed var(--line); }
 .week-grid tr.open-row td.person { background: #fbfaf6; }
 .week-grid tr.open-row td.cell { height: auto; min-height: 56px; }
@@ -1134,3 +1134,6 @@ a.trial-strip:hover { filter: brightness(.98); }
 .shift-chip:has(.chip-flag):has(.note-btn) { padding-right: 54px; }
 .next-shift .meta .note-btn { background: #fff; color: var(--teal-700); padding: 5px 12px 5px 10px; }
 .next-shift .meta .note-btn span { background: none; padding: 0; border-radius: 0; }
+
+/* The rows grow so the week fills the screen (see fitRows in schedule.js) */
+.week-grid tr.person-row td.cell { height: var(--row-h, 74px); }

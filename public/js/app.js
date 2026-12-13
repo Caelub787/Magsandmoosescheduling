@@ -165,7 +165,7 @@ window.addEventListener('app:refresh', () => render({ quiet: true }));
 /* ---------- Rendering ---------- */
 
 let renderId = 0;
-let cleanup = null;
+let cleanups = []; // a page can ask for several things to be undone when you leave it
 let liveHandler = null; // set by the current page if it wants live updates its own way
 
 function errorView(err, retry) {
@@ -230,18 +230,19 @@ async function render({ quiet = false } = {}) {
   let pageView = view;
   if (opts.shell && store.biz.plan && !store.biz.plan.active && !OPEN_WHEN_LOCKED.includes(path)) pageView = billingView;
 
-  cleanup?.();
-  cleanup = null;
+  for (const fn of cleanups.splice(0)) { try { fn(); } catch {} }
   liveHandler = opts.shell ? null : () => {};
   const ctx = {
     params,
     query: new URLSearchParams(location.search),
-    onCleanup: (fn) => { cleanup = fn; },
+    onCleanup: (fn) => { cleanups.push(fn); },
     onLive: (fn) => { liveHandler = fn; },
     refresh: () => render({ quiet: true }),
   };
 
   const slot = opts.shell ? shell.main : root;
+  // The schedule uses the whole width of the screen.
+  if (opts.shell) shell.main.classList.toggle('wide', path === '/schedule');
   const scrollY = window.scrollY;
   // Fade the old page out while the next one loads, instead of cutting straight to it.
   const old = slot.firstElementChild;
