@@ -1134,6 +1134,3 @@ a.trial-strip:hover { filter: brightness(.98); }
 .shift-chip:has(.chip-flag):has(.note-btn) { padding-right: 54px; }
 .next-shift .meta .note-btn { background: #fff; color: var(--teal-700); padding: 5px 12px 5px 10px; }
 .next-shift .meta .note-btn span { background: none; padding: 0; border-radius: 0; }
-
-/* The rows grow so the week fills the screen (see fitRows in schedule.js) */
-.week-grid tr.person-row td.cell { height: var(--row-h, 74px); }

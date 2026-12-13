@@ -388,7 +388,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     const rows = list.map((m) => {
       const mine = s.shifts.filter((x) => x.member_id === m.id);
       const hrs = mine.reduce((a, x) => a + shiftHours(x), 0);
-      return h('tr.person-row',
+      return h('tr',
         h('td.person', h('div.row', avatar(m, 'sm'),
           h('div.grow', h('div.name.ellipsis', m.name, m.id === store.biz.me.id && !manager ? ' (you)' : '',
             changed.has(m.id) ? h('span.chg', { title: 'Changed since you last published' }) : null),
@@ -429,23 +429,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
           opens.filter((o) => o.day === d).map(openChip))));
     }
 
-    const grid = h('div.card.flush.week-grid', h('table', h('thead', head), h('tbody', openRow, rows), manager ? h('tfoot', foot) : null));
-    fitRowsSoon(grid);
-    return grid;
-  }
-
-  // Make the rows taller so the schedule reaches the bottom of the screen, with no empty space under it.
-  function fitRows(grid) {
-    if (!grid.isConnected) return false;
-    const rows = grid.querySelectorAll('tr.person-row');
-    if (!rows.length) return true;
-    grid.style.removeProperty('--row-h');
-    const spare = window.innerHeight - grid.getBoundingClientRect().bottom - 24;
-    if (spare > 0) grid.style.setProperty('--row-h', `${Math.min(240, Math.floor(74 + spare / rows.length))}px`);
-    return true;
-  }
-  function fitRowsSoon(grid, tries = 0) {
-    requestAnimationFrame(() => { if (!fitRows(grid) && tries < 60) fitRowsSoon(grid, tries + 1); });
+    return h('div.card.flush.week-grid', h('table', h('thead', head), h('tbody', openRow, rows), manager ? h('tfoot', foot) : null));
   }
 
   /* ---------- phone day view ---------- */
@@ -922,10 +906,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   const mq = matchMedia('(max-width: 860px)');
   const onMq = () => draw();
   mq.addEventListener('change', onMq);
-  let fitTimer = null;
-  const onResize = () => { clearTimeout(fitTimer); fitTimer = setTimeout(() => { const g = document.querySelector('.week-grid'); if (g) fitRows(g); }, 100); };
-  window.addEventListener('resize', onResize);
-  onCleanup(() => { mq.removeEventListener('change', onMq); window.removeEventListener('resize', onResize); });
+  onCleanup(() => mq.removeEventListener('change', onMq));
 
   await load();
 
