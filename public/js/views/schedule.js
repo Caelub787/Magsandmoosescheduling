@@ -73,6 +73,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     if (no !== s.loadNo) return;
     useData(data);
     s.seen = new Set();
+    s.fresh = true;
     draw();
     s.seen = new Set(s.shifts.map((x) => x.id));
     prefetch();
@@ -86,6 +87,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     if (no !== s.loadNo || week !== s.week) return;
     useData(data);
     s.dir = 0;
+    if (viewKey() === s.drawnKey) return; // nothing changed, so leave the screen alone
     draw();
     s.seen = new Set(s.shifts.map((x) => x.id));
   }
@@ -148,6 +150,7 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   function showWeek(dir) {
     s.seen = new Set(s.shifts.map((x) => x.id)); // the whole week slides in, no popping on each shift
     s.dir = dir;
+    s.fresh = true;
     draw();
   }
 
@@ -518,7 +521,12 @@ export async function scheduleView({ query, onCleanup, onLive }) {
   }
 
   /* ---------- draw ---------- */
+  // Everything the week grid is drawn from, to skip redrawing when nothing changed.
+  const viewKey = () => JSON.stringify([s.week, s.onlyMe, s.shifts, s.skips, s.weekInfo, store.biz.members, store.biz.templates,
+    store.biz.availability, store.biz.timeoff]);
+
   function draw() {
+    s.drawnKey = viewKey();
     weekLabel.textContent = fmtWeek(s.week);
     drawBanner();
     let content;
@@ -543,6 +551,13 @@ export async function scheduleView({ query, onCleanup, onLive }) {
       content.style.animation = 'fade-in .25s var(--ease) both';
     }
     s.fade = false;
+    // Only a new week animates in. Updates after that swap in instantly, with only brand new shifts popping in once.
+    if (!s.fresh) {
+      // Swap in without any hover fades replaying under the mouse.
+      content.classList.add('calm', 'swapping');
+      requestAnimationFrame(() => requestAnimationFrame(() => content.classList.remove('swapping')));
+    }
+    s.fresh = false;
     body.replaceChildren(content);
     todayBtn.classList.toggle('hide', s.week === weekStartOf(today, ws));
   }
@@ -767,11 +782,13 @@ export async function scheduleView({ query, onCleanup, onLive }) {
     s.seen.delete(temp.id);
     s.dir = 0;
     draw();
+    s.seen.add(temp.id); // it popped in once, that's enough
     try {
       const res = moving
         ? await api(`/b/${biz.id}/shifts/${next.id}`, { method: 'PATCH', body: { member_id: next.member_id, day: next.day } })
         : await api(`/b/${biz.id}/shifts`, { method: 'POST', body: next });
       s.shifts = s.shifts.filter((x) => x.id !== temp.id);
+      s.seen.add(res.shift.id); // the same shift, now with its real id: don't pop it again
       saved({ action: moving ? 'update' : 'add', shift: res.shift });
       finish(moving ? 'moving a shift' : 'giving out a shift', before);
       return true;
@@ -1138,7 +1155,6 @@ function dragDrop({ canDrop, onDrop }) {
     drag = null;
     cancelAnimationFrame(raf);
     document.body.classList.remove('dragging');
-    d.el.classList.remove('drag-src');
     d.target?.classList.remove('drop-on');
     // A drag shouldn't also count as a tap.
     const eat = (e) => { e.stopPropagation(); e.preventDefault(); };
@@ -1147,8 +1163,10 @@ function dragDrop({ canDrop, onDrop }) {
     if (drop && d.target) {
       d.ghost.animate([{ opacity: 1 }, { opacity: 0, transform: `${d.ghost.style.transform} scale(.9)` }], { duration: 160, easing: 'ease-out' })
         .finished.then(() => d.ghost.remove(), () => d.ghost.remove());
-      onDrop(d.payload, { ...d.target.dataset });
+      // Keep the original faded until the drop is handled, so it doesn't flash back in its old spot.
+      Promise.resolve(onDrop(d.payload, { ...d.target.dataset })).finally(() => d.el.classList.remove('drag-src'));
     } else {
+      d.el.classList.remove('drag-src');
       d.ghost.animate([{ transform: d.ghost.style.transform }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' })
         .finished.then(() => d.ghost.remove(), () => d.ghost.remove());
     }

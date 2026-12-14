@@ -944,7 +944,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 body.dragging { -webkit-user-select: none; user-select: none; }
 [data-drop].drop-on { background: var(--teal-50) !important; box-shadow: inset 0 0 0 2px var(--teal-400); }
 .open-box.drop-on, .open-cell.drop-on { border-color: var(--teal-400); }
-.shift-chip.saving { opacity: .7; }
+.calm .open-chip, .calm .tpl-pill, .calm .avail { animation: none; }
+.swapping, .swapping * { transition: none !important; }
 
 /* Pick who takes a shift */
 .assign-head { --c: var(--c-teal); border-left: 4px solid var(--c); padding: 4px 0 4px 12px; }

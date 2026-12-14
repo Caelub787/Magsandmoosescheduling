@@ -272,7 +272,9 @@ export function greeting() {
 
 /* ---------- Toasts ---------- */
 
+// Little pop up messages. Only problems are shown; things that worked just show on the screen itself.
 export function toast(message, { error = false, ms = 3200 } = {}) {
+  if (!error) return;
   const box = document.getElementById('toasts');
   const t = h(`div.toast${error ? '.error' : ''}`, { role: 'status' }, icon(error ? 'info' : 'check'), message);
   box.append(t);
